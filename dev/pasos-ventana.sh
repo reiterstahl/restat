@@ -4,15 +4,17 @@ echo "arrastre desde un dial:"; arrastra 720 100 200 640; geo
 clic_abs() { xdotool mousemove $1 $2; sleep .15; xdotool click 1; sleep .4; }
 import -window root /out/01-abajo.png
 eval $(xdotool search --name '^restat$' getwindowgeometry --shell | grep -E '^[XY]='); echo "quedo en $X,$Y"
-clic 185 17; echo "cinta:"; geo
+clic 178 17; echo "cinta:"; geo
 eval $(xdotool search --name '^restat$' getwindowgeometry --shell | grep -E '^[XY]=')
-clic 342 21; echo "desplegada (sube para no salirse):"; geo
+clic 342 32; echo "desplegada (sube para no salirse):"; geo
 eval $(xdotool search --name '^restat$' getwindowgeometry --shell | grep -E '^[XY]=')
-clic 337 17; import -window root /out/02-ajustes.png
+clic 314 17; import -window root /out/02-ajustes.png
 eval $(xdotool search --name '^restat$' getwindowgeometry --shell | grep -E '^[XY]=')
-clic 315 56; clic 315 120; clic 250 184; clic 205 246 ; echo "ajustes en grande:"; geo; import -window root /out/03-ajustes-tocados.png
+clic 150 129; clic 315 202; echo "ajustes en grande:"; geo; import -window root /out/03-ajustes-tocados.png
 echo "segunda instancia:"; timeout 10 wine $R/restat.exe; echo "salio $?"; procesos
 eval $(xdotool search --name '^restat$' getwindowgeometry --shell | grep -E '^[XY]=')
-xdotool key Escape; sleep .3; to 60 150; xdotool click 3; sleep .5; import -window root /out/04-menu.png
-xdotool key Up Return; sleep 1.5; echo "despues de Salir:"; procesos
+xdotool key Escape; sleep .5
+eval $(xdotool search --name '^restat$' getwindowgeometry --shell | grep -E '^[XY]=')
+to 60 150; xdotool click 3; sleep .5; import -window root /out/04-menu.png; xdotool key Escape; sleep .3
+salir; sleep 1.5; echo "despues de Salir:"; procesos
 echo "arranque con windows: $(grep -a -c restat.exe $WINEPREFIX/user.reg)"

@@ -16,12 +16,14 @@ export WINEPATH='C:\cli'
 [ $1 = vacio ] && rm -rf $C $H/.codex* $H/.claude*
 xsetroot -solid '#C9D6D8' 2>/dev/null
 wine $R/restat.exe > /out/salida.txt 2>&1 &
-shot() { import -window root -crop 460x420+640+20 +repage /out/$1.png; echo "captura $1"; }
+shot() { import -window root -crop 460x460+640+20 +repage /out/$1.png; echo "captura $1"; }
 geo() { xdotool search --name '^restat$' getwindowgeometry 2>/dev/null | tr '\n' ' '; echo; }
 # La ventana arranca en (derecha-440, 40) = (660, 40)
 X=660; Y=40
 to() { xdotool mousemove $((X+$1)) $((Y+$2)); sleep .15; }
 clic() { to $1 $2; xdotool click 1; sleep .35; }
+# Salir está solo en el ícono de la bandeja, que Wine dibuja arriba a la izquierda.
+salir() { xdotool mousemove 12 38; sleep .2; xdotool click 3; sleep .5; import -window root /out/menu-bandeja.png; xdotool key Up Return; }
 procesos() { echo "procesos: $(for p in /proc/[0-9]*/cmdline; do tr '\0' ' ' < $p 2>/dev/null; echo; done | grep -oE '(codex|claude|restat)\.(exe|cmd)' | sort | uniq -c | tr -s ' \n' ' ')"; }
 source /src/dev/pasos-$1.sh
 echo "--- estado"; cat $H/AppData/Local/restat/ajustes.json; ls -a $H | grep -E 'codex|claude'; ls $H/AppData/Local/restat; cat /out/salida.txt | head

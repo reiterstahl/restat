@@ -39,6 +39,8 @@ pub struct Reading {
     #[serde(default)]
     pub models: Vec<(String, f64)>,
     pub plan: Option<String>,
+    /// Con qué cuenta se entró: el correo y, si es de un equipo, la organización.
+    pub who: Option<String>,
     /// Resets guardados y vencimiento del más próximo.
     pub resets: Option<(i64, Option<i64>)>,
     pub extra: Option<String>,
@@ -214,10 +216,20 @@ pub fn parse_claude(r: &Value, now: i64) -> Result<Reading, Problem> {
         (count, next)
     });
     let plan = r["subscription_type"].as_str().map(|p| format!("Claude {}", capital(p)));
-    Ok(Reading { session, week, models, plan, resets: resets.filter(|r| r.0 > 0), extra, read_at: now })
+    Ok(Reading { session, week, models, plan, who: None, resets: resets.filter(|r| r.0 > 0), extra, read_at: now })
 }
 
 /// Respuesta de `account/rateLimits/read` de Codex.
+/// Quién es, según `claude auth status`. El mismo correo puede tener cuenta propia y de equipo.
+pub fn who_claude(v: &Value) -> Option<String> {
+    let mail = v["email"].as_str().filter(|m| !m.is_empty())?;
+    // La organización de una cuenta personal solo repite el correo.
+    match v["orgName"].as_str().map(str::trim).filter(|o| !o.is_empty() && !o.contains(mail)) {
+        Some(org) => Some(format!("{mail} · {org}")),
+        None => Some(mail.into()),
+    }
+}
+
 pub fn parse_codex(r: &Value, now: i64) -> Result<Reading, Problem> {
     let limits = &r["rateLimits"];
     let (mut session, mut week) = (None, None);
@@ -249,7 +261,7 @@ pub fn parse_codex(r: &Value, now: i64) -> Result<Reading, Problem> {
         (n, next.filter_map(|c| c["expiresAt"].as_i64()).filter(|e| *e > now).min())
     });
     let plan = limits["planType"].as_str().filter(|p| *p != "unknown").map(|p| format!("Codex {}", capital(p)));
-    Ok(Reading { session, week, models: vec![], plan, resets, extra, read_at: now })
+    Ok(Reading { session, week, models: vec![], plan, who: None, resets, extra, read_at: now })
 }
 
 // ---------------------------------------------------------------- formatos
@@ -436,5 +448,14 @@ mod tests {
         assert_eq!(duration(4020.0), "2 d 19 h");
         let t = [65.0, 41.0, 4020.0, 900.0].map(tiny);
         assert_eq!(t, ["1:05", "41m", "2d", "15h"]);
+    }
+
+    #[test]
+    fn claude_says_who_it_is() {
+        let who = |org: Value| who_claude(&json!({"loggedIn":true,"email":"ana@x.com","orgName":org}));
+        assert_eq!(who(json!("ana@x.com's Organization")).as_deref(), Some("ana@x.com"));
+        assert_eq!(who(json!("Cliente S. A.")).as_deref(), Some("ana@x.com · Cliente S. A."));
+        assert_eq!(who(Value::Null).as_deref(), Some("ana@x.com"));
+        assert_eq!(who_claude(&json!({"loggedIn":false})), None);
     }
 }

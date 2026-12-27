@@ -3,7 +3,7 @@
 //! restat no lee credenciales ni se conecta a internet: le pregunta a `codex` y a `claude`,
 //! que ya administran sus propios ingresos.
 use crate::profiles::{env_var, home, Account};
-use crate::quota::{parse_claude, parse_codex, Problem, Provider, Reading};
+use crate::quota::{parse_claude, parse_codex, who_claude, Problem, Provider, Reading};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -108,6 +108,18 @@ impl Proc {
         }
     }
 
+    /// Todo lo que escriba hasta terminar.
+    fn all(&self, limit: Duration) -> Option<String> {
+        let (end, mut out) = (Instant::now() + limit, String::new());
+        loop {
+            match self.lines.recv_timeout(end.checked_duration_since(Instant::now())?) {
+                Ok(l) => out.push_str(&l),
+                Err(RecvTimeoutError::Disconnected) => return Some(out),
+                Err(RecvTimeoutError::Timeout) => return None,
+            }
+        }
+    }
+
     /// Lee mensajes JSON hasta que `f` devuelva algo o se acabe el tiempo.
     fn until<T>(&mut self, limit: Duration, mut f: impl FnMut(&mut Self, Value) -> Option<T>) -> Option<T> {
         let end = Instant::now() + limit;
@@ -171,17 +183,29 @@ fn read_claude(a: &Account) -> Result<Reading, Problem> {
     c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
     c.args(["--no-session-persistence", "--safe-mode"]);
     let mut p = Proc::spawn(c)?;
+    let who = ask_who(a);
     // `skip_behaviors` evita que recorra las conversaciones locales: solo queremos los límites.
     p.say(&json!({"type":"control_request","request_id":"cuota","request":{"subtype":"get_usage","skip_behaviors":true}}));
     let start = Instant::now();
     let answer = p.until(READ_TIMEOUT, |_, v| (v["type"] == "control_response").then(|| v["response"].clone()));
     match answer {
-        Some(r) if r["subtype"] == "success" => parse_claude(&r["response"], chrono::Utc::now().timestamp()),
+        Some(r) if r["subtype"] == "success" => {
+            let mut reading = parse_claude(&r["response"], chrono::Utc::now().timestamp())?;
+            reading.who = who.and_then(|p| p.all(Duration::from_secs(10))).and_then(|s| who_claude(&serde_json::from_str(&s).ok()?));
+            Ok(reading)
+        }
         Some(_) => Err(Problem::OldCli),
         // Si se cerró enseguida sin contestar, no reconoció las opciones.
         None if start.elapsed() < READ_TIMEOUT => Err(Problem::OldCli),
         None => Err(Problem::Unreachable),
     }
+}
+
+/// Pregunta de quién es la cuenta, en paralelo con la cuota. Si falla, solo falta el correo.
+fn ask_who(a: &Account) -> Option<Proc> {
+    let mut c = command(a).ok()?;
+    c.args(["auth", "status", "--json"]);
+    Proc::spawn(c).ok()
 }
 
 fn codex_server(a: &Account) -> Result<Proc, Problem> {
@@ -203,8 +227,8 @@ fn codex_server(a: &Account) -> Result<Proc, Problem> {
 fn read_codex(a: &Account) -> Result<Reading, Problem> {
     let mut p = codex_server(a)?;
     p.say(&json!({"id":2,"method":"account/read","params":{"refreshToken":false}}));
-    let signed_in = p.until(READ_TIMEOUT, |_, v| (v["id"] == 2).then(|| !v["result"]["account"].is_null()));
-    if !signed_in.ok_or(Problem::Unreachable)? {
+    let account = p.until(READ_TIMEOUT, |_, v| (v["id"] == 2).then(|| v["result"]["account"].clone())).ok_or(Problem::Unreachable)?;
+    if account.is_null() {
         return Err(Problem::Login);
     }
     p.say(&json!({"id":3,"method":"account/rateLimits/read"}));
@@ -212,7 +236,9 @@ fn read_codex(a: &Account) -> Result<Reading, Problem> {
     if let Some(m) = v["error"]["message"].as_str() {
         return Err(codex_problem(m));
     }
-    parse_codex(&v["result"], chrono::Utc::now().timestamp())
+    let mut reading = parse_codex(&v["result"], chrono::Utc::now().timestamp())?;
+    reading.who = account["email"].as_str().filter(|m| !m.is_empty()).map(Into::into);
+    Ok(reading)
 }
 
 fn codex_problem(message: &str) -> Problem {

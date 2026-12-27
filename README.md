@@ -6,7 +6,7 @@
 
 ![Windows 10 y 11](https://img.shields.io/badge/Windows-10_y_11-6BEBCB?labelColor=0F1F2A)
 ![Rust](https://img.shields.io/badge/Rust-2021-F5AE8C?labelColor=0F1F2A&logo=rust&logoColor=white)
-![Versión 0.1.0](https://img.shields.io/badge/versión-0.1.0-9CBCFF?labelColor=0F1F2A)
+![Versión 0.2.0](https://img.shields.io/badge/versión-0.2.0-9CBCFF?labelColor=0F1F2A)
 ![Un solo .exe de 1,4 MB](https://img.shields.io/badge/un_solo_.exe-1,4_MB-DAFF9C?labelColor=0F1F2A)
 
 </div>
@@ -23,11 +23,21 @@ restat muestra cuánta cuota te queda en Codex y en Claude Code, con todas tus c
 |:---:|:---:|
 | <img src="docs/lista.png" width="356" alt="Lista: sesión y semana de cinco cuentas en barras" /> | <img src="docs/horizonte-7d.png" width="356" alt="Horizonte: cómo se gasta y se renueva cada cuenta en 7 días" /> |
 | Sesión y semana, cuenta por cuenta | Hasta cuándo te alcanza cada una, en 5 horas o 7 días |
-| **Detalle** | **Tema claro** |
-| <img src="docs/detalle-1.png" width="356" alt="Detalle de una cuenta, con las horas exactas de renovación" /> | <img src="docs/claro-diales.png" width="356" alt="Los diales en tema claro" /> |
-| Horas exactas, uso extra y consumo por modelo | También cambian el tamaño y la opacidad |
+| **Detalle** | **Ajustes** |
+| <img src="docs/detalle-1.png" width="356" alt="Detalle de una cuenta: correo, horas exactas de renovación y uso extra" /> | <img src="docs/ajustes.png" width="356" alt="Ajustes: temas, porcentaje, tamaño, siempre encima, abrir con Windows, avisos y opacidad" /> |
+| Con qué correo entraste, horas exactas y uso extra | Tema, tamaño, opacidad y avisos |
 
 En la portada están las otras dos: **Diales**, con la que abre, y **Cinta**, para cuando querés que casi no ocupe lugar.
+
+## Avisos
+
+Cuando una cuenta agotada vuelve a tener cuota, Windows te muestra una notificación. Si volvió mientras restat estaba cerrado, te avisa al abrirlo. Se apaga en Ajustes.
+
+## Temas
+
+Hay doce, ocho oscuros y cuatro claros. El logo y el ícono junto al reloj toman los colores del tema.
+
+<img src="docs/temas.png" alt="Los doce temas: restat, Reiterstahl, Medianoche, Violeta, Cereza, Bosque, Grafito, Negro, Claro, Papel, Cielo, Rosa" />
 
 ## Uso
 
@@ -39,9 +49,12 @@ Hace falta el CLI oficial de cada servicio que uses: [Codex](https://learn.chatg
 |---|---|
 | Mover la ventana | Arrastrala desde cualquier lado |
 | Agregar una cuenta | **+** |
-| Ver el detalle, renombrar u ocultar una cuenta | Clic en la cuenta |
+| Ver el correo de una cuenta | Pasá el mouse por encima, o clic para ver el detalle |
+| Renombrar u ocultar una cuenta | Clic en la cuenta |
 | Actualizar ahora | Clic en el logo, o F5 |
-| Ocultar o salir | Clic derecho en la ventana o en el ícono junto al reloj |
+| Cerrar la ventana | **✕**: se esconde y restat sigue junto al reloj |
+| Volver a verla | Clic en el ícono junto al reloj |
+| Salir de restat | Clic derecho en el ícono junto al reloj |
 
 ### Agregar una cuenta
 
@@ -66,7 +79,7 @@ flowchart LR
   R <-->|claude get_usage| C[CLI de Claude Code] <--> A[Anthropic]
 ```
 
-En `%LOCALAPPDATA%\restat` quedan los ajustes y la última lectura. Si la app se cierra por un error, el detalle queda ahí mismo, en `error.log`.
+En `%LOCALAPPDATA%\restat` quedan los ajustes y la última lectura, que incluye el correo de cada cuenta. Si la app se cierra por un error, el detalle queda ahí mismo, en `error.log`.
 
 ## Tecnologías
 
@@ -88,6 +101,7 @@ En `%LOCALAPPDATA%\restat` quedan los ajustes y la última lectura. Si la app se
 | [`src/profiles.rs`](src/profiles.rs) | Encuentra las cuentas y guarda los ajustes |
 | [`src/app.rs`](src/app.rs) | El estado de la app y qué hace cada acción |
 | [`src/views.rs`](src/views.rs) | Dibuja cada pantalla |
+| [`src/themes.rs`](src/themes.rs) | Los doce temas |
 | [`src/canvas.rs`](src/canvas.rs) | Formas, arcos y texto |
 | [`src/window.rs`](src/window.rs) | Todo lo propio de Windows |
 
@@ -107,7 +121,7 @@ dev/cargo.sh build --release --target x86_64-pc-windows-gnu --bins --examples
 # Cada pantalla como imagen, en capturas/
 dev/cargo.sh run --release --example capturas
 
-# Usar la ventana en Wine: vistas, ingresos, ventana, arranque o vacio
+# Usar la ventana en Wine: vistas, ingresos, ventana, arranque, vacio o avisos
 dev/prueba-wine.sh ventana target/recorridos/ventana
 ```
 
@@ -119,10 +133,12 @@ La consulta de Claude usa `get_usage`, que su CLI marca como experimental. Si de
 
 El logo es una **r** dentro de un medidor de cuota. En la app está vivo: el arco muestra el nivel de tu mejor cuenta, también en el ícono junto al reloj.
 
-El color siempre dice algo: del verde al lima hay cuota, en amarillo queda poco y en rojo se agotó. Codex lleva un cuadrado azul y Claude un círculo naranja, para distinguirlos también por la forma. El tema claro usa los mismos colores, más oscuros para que se lean bien.
+Estos son los colores del tema de base. El color siempre dice algo: del verde al lima hay cuota, en amarillo queda poco y en rojo se agotó. Los demás temas cambian los tonos, pero esos tres estados nunca se confunden. Codex lleva un cuadrado y Claude un círculo, para distinguirlos también por la forma.
+
+El tema **Reiterstahl** usa la paleta de [reiterstahl.me](https://reiterstahl.me), con el naranja `#FC6121` de base.
 
 - Logo: [estático](assets/restat-estatico.svg), [animado](assets/restat-animado.svg) e [ícono de Windows](assets/restat.ico)
-- Colores: `DARK` y `LIGHT`, en [`src/views.rs`](src/views.rs)
+- Colores: [`src/themes.rs`](src/themes.rs); una prueba exige contraste suficiente en cada tema
 - Letra: [Asap](https://github.com/Omnibus-Type/Asap), en cuatro pesos y con cifras del mismo ancho, para que los números no bailen al cambiar
 
 ## Créditos

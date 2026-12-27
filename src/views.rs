@@ -1,75 +1,21 @@
 //! Dibujo de las vistas. El ancho es fijo; cada vista decide su alto.
 use crate::app::{Action, App, Clock, Hit, LoginState, Row, Screen, Toggle};
-use crate::canvas::{hex, Align::*, Canvas, Fonts, Ink, Rgba, Weight::*};
+use crate::canvas::{Align::*, Canvas, Fonts, Ink, Rgba, Weight::*};
 use crate::profiles::View;
 use crate::quota::{self, clock, day, duration, rough, tiny, Now, Pace, Problem, Provider};
+use crate::themes::{Skin, Theme, THEMES};
 
 pub const WIDTH: f32 = 356.0;
 const HEAD: f32 = 35.0;
 
-#[derive(Clone, Copy)]
-struct Theme {
-    bg: Rgba,
-    raised: Rgba,
-    hover: Rgba,
-    line: Rgba,
-    edge: Rgba,
-    track: Rgba,
-    text: Rgba,
-    muted: Rgba,
-    accent: Rgba,
-    on_accent: Rgba,
-    low: Rgba,
-    out: Rgba,
-    codex: Rgba,
-    claude: Rgba,
-    level: [Rgba; 3],
-}
-
-const DARK: Theme = Theme {
-    bg: hex(0x0F1F2A),
-    raised: hex(0x1C343F),
-    hover: hex(0x172C37),
-    line: hex(0x2A434D),
-    edge: hex(0x42616A),
-    track: hex(0x2F4A54),
-    text: hex(0xEFFAF7),
-    muted: hex(0xA3BCC1),
-    accent: hex(0x6BEBCB),
-    on_accent: hex(0x07211F),
-    low: hex(0xFFC163),
-    out: hex(0xFF9482),
-    codex: hex(0x9CBCFF),
-    claude: hex(0xF5AE8C),
-    level: [hex(0x23D3BC), hex(0x78F2CC), hex(0xDAFF9C)],
-};
-
-const LIGHT: Theme = Theme {
-    bg: hex(0xF5FAF8),
-    raised: hex(0xE0ECE8),
-    hover: hex(0xEBF3F0),
-    line: hex(0xC4D6D1),
-    edge: hex(0xA9C0BA),
-    track: hex(0xCCDCD7),
-    text: hex(0x10232C),
-    muted: hex(0x475F66),
-    accent: hex(0x0A7568),
-    on_accent: hex(0xFFFFFF),
-    low: hex(0x8F5400),
-    out: hex(0xB33422),
-    codex: hex(0x345FC0),
-    claude: hex(0xA34E2B),
-    level: [hex(0x0A7568), hex(0x12907F), hex(0x4E9A2E)],
-};
-
 /// El logo, con el arco al nivel dado.
-pub fn logo(c: &mut Canvas, x: f32, y: f32, size: f32, level: f32) {
+pub fn logo(c: &mut Canvas, x: f32, y: f32, size: f32, level: f32, s: &Skin) {
     let k = size / 128.0;
-    c.rect(x + 4.0 * k, y + 4.0 * k, 120.0 * k, 120.0 * k, 29.0 * k, Ink::Logo([hex(0x0B1522), hex(0x112029), hex(0x172D36)]));
-    c.frame(x + 4.0 * k, y + 4.0 * k, 120.0 * k, 120.0 * k, 29.0 * k, (2.0 * k).max(0.6), hex(0x42616A));
+    c.rect(x + 4.0 * k, y + 4.0 * k, 120.0 * k, 120.0 * k, 29.0 * k, Ink::Logo(s.tile));
+    c.frame(x + 4.0 * k, y + 4.0 * k, 120.0 * k, 120.0 * k, 29.0 * k, (2.0 * k).max(0.6), s.edge);
     let (cx, cy) = (x + 64.0 * k, y + 64.0 * k);
-    c.gauge(cx, cy, 39.0 * k, 10.5 * k, 1.0, hex(0x39555C));
-    c.gauge(cx, cy, 39.0 * k, 10.5 * k, level, Ink::Logo(DARK.level));
+    c.gauge(cx, cy, 39.0 * k, 10.5 * k, 1.0, s.track);
+    c.gauge(cx, cy, 39.0 * k, 10.5 * k, level, Ink::Logo(s.level));
     let p = |px: f32, py: f32| (px * k, py * k);
     // La curva de la r, aproximada con tramos cortos.
     let mut hook = vec![];
@@ -80,7 +26,7 @@ pub fn logo(c: &mut Canvas, x: f32, y: f32, size: f32, level: f32) {
         hook.push(p(f(54.0, 54.0, 60.75, 69.5), f(67.0, 58.75, 53.0, 53.0)));
     }
     hook.push(p(75.5, 53.0));
-    c.lines((x, y), 11.0 * k, hex(0xEFFAF7), &[&[p(54.0, 83.0), p(54.0, 53.0)], &hook]);
+    c.lines((x, y), 11.0 * k, s.letter, &[&[p(54.0, 83.0), p(54.0, 53.0)], &hook]);
 }
 
 struct Ui<'a, 'f> {
@@ -93,7 +39,7 @@ struct Ui<'a, 'f> {
 
 /// Dibuja la ventana y devuelve el lienzo con sus zonas activas.
 pub fn draw<'f>(app: &App, fonts: &'f Fonts, scale: f32, at: Clock) -> (Canvas<'f>, Vec<Hit>) {
-    let ui = |c| Ui { c, app, t: if app.settings.light { LIGHT } else { DARK }, at, hits: vec![] };
+    let ui = |c| Ui { c, app, t: *Theme::find(&app.settings.theme), at, hits: vec![] };
     // Primera pasada: solo mide el alto.
     let h = ui(Canvas::measuring(fonts)).body();
     let mut u = ui(Canvas::new(fonts, WIDTH, h, scale));
@@ -186,6 +132,11 @@ impl Ui<'_, '_> {
         self.icon(icon, x + w / 2.0 - 8.0, 9.0, if on || over { t.text } else { t.muted });
     }
 
+    /// Siempre en la misma esquina, en todas las pantallas.
+    fn close_button(&mut self) {
+        self.icon_button(327.0, 24.0, Action::Close, "Cerrar: sigue junto al reloj", false, "cerrar");
+    }
+
     /// Íconos de 16 × 16.
     fn icon(&mut self, name: &str, x: f32, y: f32, c: Rgba) {
         let strokes: &[&[(f32, f32)]] = match name {
@@ -201,6 +152,7 @@ impl Ui<'_, '_> {
                 &[(10.0, 3.0), (10.0, 7.0)],
                 &[(6.0, 9.0), (6.0, 13.0)],
             ],
+            "cerrar" => &[&[(4.0, 4.0), (12.0, 12.0)], &[(12.0, 4.0), (4.0, 12.0)]],
             "volver" => &[&[(9.5, 4.0), (5.5, 8.0), (9.5, 12.0)]],
             "bajar" => &[&[(4.5, 6.5), (8.0, 10.0), (11.5, 6.5)]],
             "lapiz" => &[&[(3.0, 13.0), (3.6, 10.2), (10.8, 3.0), (13.0, 5.2), (5.8, 12.4), (3.0, 13.0)], &[(9.2, 4.6), (11.4, 6.8)]],
@@ -310,7 +262,7 @@ impl Ui<'_, '_> {
     fn tip(&self, r: &Row) -> String {
         match (r.problem, r.shown()) {
             (Some(p), _) => problem_text(p, r.account.provider),
-            (_, Some(q)) => q.plan.clone().unwrap_or_else(|| r.account.provider.label().into()),
+            (_, Some(q)) => q.who.clone().or(q.plan.clone()).unwrap_or_else(|| r.account.provider.label().into()),
             _ => "Leyendo…".into(),
         }
     }
@@ -321,17 +273,18 @@ impl Ui<'_, '_> {
         let t = self.t;
         self.hit(5.0, 4.0, 28.0, 26.0, Action::Refresh, "Actualizar ahora");
         let level = self.logo_level();
-        logo(&mut self.c, 7.0, 5.0, 24.0, level);
+        logo(&mut self.c, 7.0, 5.0, 24.0, level, &self.t.skin());
         let view = self.app.settings.view;
         let tabs =
             [(View::Strip, "cinta", "Cinta"), (View::Dials, "diales", "Diales"), (View::List, "lista", "Lista"), (View::Horizon, "horizonte", "Horizonte")];
         for (i, (v, icon, tip)) in tabs.into_iter().enumerate() {
-            self.icon_button(171.0 + 29.0 * i as f32, 28.0, Action::Show(v), tip, v == view, icon);
+            self.icon_button(165.0 + 26.0 * i as f32, 25.0, Action::Show(v), tip, v == view, icon);
         }
-        self.c.rect(291.0, 9.0, 1.0, 16.0, 0.0, t.line);
-        self.icon_button(297.0, 26.0, Action::GoAdd, "Agregar cuenta", false, "mas");
-        self.icon_button(324.0, 26.0, Action::GoSettings, "Ajustes", false, "ajustes");
-        let max = 171.0 - 39.0 - 6.0;
+        self.c.rect(272.0, 9.0, 1.0, 16.0, 0.0, t.line);
+        self.icon_button(277.0, 24.0, Action::GoAdd, "Agregar cuenta", false, "mas");
+        self.icon_button(302.0, 24.0, Action::GoSettings, "Ajustes", false, "ajustes");
+        self.close_button();
+        let max = 165.0 - 39.0 - 6.0;
         let say = |u: &mut Self, lead: &str, name: &str| {
             let x = u.c.text(39.0, 21.5, lead, 13.0, Regular, t.muted, Left);
             let name = u.c.fit(name, 13.0, Semi, max - (x - 39.0));
@@ -362,6 +315,7 @@ impl Ui<'_, '_> {
     fn sub_head(&mut self, title: &str, note: &str, right: f32) {
         let t = self.t;
         self.icon_button(7.0, 24.0, Action::Back, "Volver", true, "volver");
+        self.close_button();
         let title = self.c.fit(title, 13.0, Semi, right - 39.0);
         let x = self.c.text(39.0, 21.5, &title, 13.0, Semi, t.text, Left);
         let note = self.c.fit(note, 13.0, Regular, right - x - 5.0);
@@ -412,7 +366,7 @@ impl Ui<'_, '_> {
         let h = 44.0 + 38.0 * (rows - 1) as f32;
         self.hit(5.0, h / 2.0 - 15.0, 30.0, 30.0, Action::Refresh, "");
         let level = self.logo_level();
-        logo(&mut self.c, 7.0, h / 2.0 - 14.0, 28.0, level);
+        logo(&mut self.c, 7.0, h / 2.0 - 14.0, 28.0, level, &self.t.skin());
         let (x0, x1) = (38.0, WIDTH - 24.0);
         let cw = (x1 - x0) / cols as f32;
         let best = self.app.best(now).map(|b| b.0);
@@ -444,8 +398,10 @@ impl Ui<'_, '_> {
             }
             self.c.text(tx, y + 28.5, &name, 11.0, Regular, t.muted, Left);
         }
-        let over = self.hit(WIDTH - 23.0, h / 2.0 - 14.0, 20.0, 28.0, Action::Expand, "");
-        self.icon("bajar", WIDTH - 21.0, h / 2.0 - 8.0, if over { t.text } else { t.muted });
+        for (icon, action, y) in [("cerrar", Action::Close, h / 2.0 - 19.0), ("bajar", Action::Expand, h / 2.0 + 1.0)] {
+            let over = self.hit(WIDTH - 23.0, y, 20.0, 18.0, action, "");
+            self.icon(icon, WIDTH - 21.0, y + 1.0, if over { t.text } else { t.muted });
+        }
         h
     }
 
@@ -676,15 +632,15 @@ impl Ui<'_, '_> {
             self.button(283.0, 4.0, 66.0, 26.0, "Listo", Action::FinishRename, true);
             self.c.hline(0.0, HEAD - 1.0, WIDTH, t.line);
         } else {
-            self.sub_head(&r.account.name, &plan, 292.0);
-            self.icon_button(297.0, 26.0, Action::StartRename, "Cambiar nombre", false, "lapiz");
-            self.icon_button(324.0, 26.0, Action::Hide, "Ocultar", false, "ocultar");
+            self.sub_head(&r.account.name, &plan, 270.0);
+            self.icon_button(277.0, 24.0, Action::StartRename, "Cambiar nombre", false, "lapiz");
+            self.icon_button(302.0, 24.0, Action::Hide, "Ocultar esta cuenta", false, "ocultar");
         }
         let word = if self.app.settings.show_used { "usado" } else { "libre" };
         self.dial(r, 10.0, HEAD + 9.0, 96.0, Some(word));
         let Some(q) = r.shown() else {
             self.c.text(122.0, HEAD + 60.0, &self.tip(r), 12.0, Regular, t.muted, Left);
-            return HEAD + 114.0;
+            return self.facts(r.who(), &[]);
         };
         let lines: Vec<_> = [("Sesión", &q.session), ("Semana", &q.week)].into_iter().filter_map(|(l, w)| Some((l, w.as_ref()?))).collect();
         let mut y = HEAD + 57.0 - 21.0 * lines.len() as f32;
@@ -725,17 +681,22 @@ impl Ui<'_, '_> {
         if let Some(p) = r.problem {
             facts.push(problem_text(p, r.account.provider));
         }
-        let mut y = HEAD + 114.0;
-        if !facts.is_empty() {
-            self.c.hline(0.0, y, WIDTH, t.line);
-            for f in facts {
-                let f = self.c.fit(&f, 11.5, Regular, WIDTH - 24.0);
-                self.c.text(12.0, y + 18.0, &f, 11.5, Regular, t.muted, Left);
-                y += 17.0;
-            }
-            y += 9.0;
+        self.facts(r.who(), &facts)
+    }
+
+    /// Pie del detalle: de quién es la cuenta y lo demás que se sepa.
+    fn facts(&mut self, who: Option<&str>, facts: &[String]) -> f32 {
+        let (t, mut y) = (self.t, HEAD + 114.0);
+        self.c.hline(0.0, y, WIDTH, t.line);
+        let who = self.c.fit(who.unwrap_or("El CLI no dice de qué cuenta es"), 12.5, Medium, WIDTH - 24.0);
+        self.c.text(12.0, y + 19.0, &who, 12.5, Medium, t.text, Left);
+        y += 19.0;
+        for f in facts {
+            let f = self.c.fit(f, 11.5, Regular, WIDTH - 24.0);
+            self.c.text(12.0, y + 17.0, &f, 11.5, Regular, t.muted, Left);
+            y += 17.0;
         }
-        y
+        y + 10.0
     }
 
     // ------------------------------------------------------------ cuentas nuevas
@@ -771,7 +732,8 @@ impl Ui<'_, '_> {
 
     fn empty(&mut self) -> f32 {
         let t = self.t;
-        logo(&mut self.c, 14.0, 14.0, 48.0, 0.7);
+        logo(&mut self.c, 14.0, 14.0, 48.0, 0.7, &self.t.skin());
+        self.close_button();
         self.c.text(76.0, 34.0, "Todavía no hay cuentas", 14.0, Semi, t.text, Left);
         self.c.text(76.0, 52.0, "Entrá con Codex o Claude y mirá tu cuota acá.", 11.5, Regular, t.muted, Left);
         let hidden = self.app.hidden_count();
@@ -786,7 +748,7 @@ impl Ui<'_, '_> {
 
     fn pick(&mut self) -> f32 {
         let t = self.t;
-        self.sub_head("Agregar cuenta", "", WIDTH - 12.0);
+        self.sub_head("Agregar cuenta", "", 321.0);
         for (i, (p, label)) in [(Provider::Codex, "Codex"), (Provider::Claude, "Claude Code")].into_iter().enumerate() {
             let (x, y, on) = (12.0 + 170.0 * i as f32, HEAD + 11.0, self.app.picked == p);
             let over = self.hit(x, y, 162.0, 38.0, Action::Pick(p), "");
@@ -805,7 +767,9 @@ impl Ui<'_, '_> {
     fn login(&mut self, l: &LoginState) -> f32 {
         let (t, p) = (self.t, l.account.provider);
         let title = if l.is_again() { format!("Volver a entrar: {}", l.account.name) } else { format!("Entrar a {}", p.label()) };
-        self.sub_head(&title, "", WIDTH - 12.0);
+        // Para no entrar con otra cuenta por error.
+        let who = self.app.rows.iter().find(|r| l.is_again() && r.account.dir == l.account.dir).and_then(|r| r.who()).unwrap_or("");
+        self.sub_head(&title, who, 321.0);
         let y = HEAD + 11.0;
         let help = |u: &mut Self, s: &str, c: Rgba| {
             u.c.text(12.0, y + 12.0, s, 12.5, Regular, c, Left);
@@ -869,11 +833,30 @@ impl Ui<'_, '_> {
     fn settings(&mut self) -> f32 {
         let t = self.t;
         let s = self.app.settings.clone();
-        self.sub_head("Ajustes", concat!("restat ", env!("CARGO_PKG_VERSION")), WIDTH - 12.0);
+        self.sub_head("Ajustes", concat!("restat ", env!("CARGO_PKG_VERSION")), 321.0);
         let mut y = HEAD + 5.0;
+        // Cada tema se muestra con su propio fondo y su propio arco; el nombre sale arriba.
+        const PER_ROW: usize = 6;
+        let cell = (WIDTH - 24.0 + 6.0) / PER_ROW as f32;
+        let mut named = t.name;
+        for (i, o) in THEMES.iter().enumerate() {
+            let (x, cy) = (12.0 + cell * (i % PER_ROW) as f32, y + 32.0 + 40.0 * (i / PER_ROW) as f32);
+            let (w, h) = (cell - 6.0, 34.0);
+            let over = self.hit(x, cy, w, h, Action::Set(Toggle::Theme(i)), "");
+            if over || self.app.focus == Some(self.hits.len() - 1) {
+                named = o.name;
+            }
+            self.c.rect(x, cy, w, h, 9.0, o.bg);
+            let on = o.id == t.id;
+            self.c.frame(x, cy, w, h, 9.0, if on { 2.0 } else { 1.0 }, if on || over { t.accent } else { t.edge });
+            self.c.gauge(x + w / 2.0, cy + h / 2.0 + 1.5, 9.5, 4.0, 1.0, o.track);
+            self.c.gauge(x + w / 2.0, cy + h / 2.0 + 1.5, 9.5, 4.0, 0.7, Ink::Logo(o.level));
+        }
+        self.c.text(12.0, y + 20.5, "Tema", 13.0, Regular, t.text, Left);
+        self.c.text(WIDTH - 12.0, y + 20.5, named, 13.0, Semi, t.text, Right);
+        y += 32.0 + 40.0 * THEMES.len().div_ceil(PER_ROW) as f32 + 2.0;
         type Pair = (&'static str, fn(bool) -> Toggle, bool, [&'static str; 2]);
-        let rows: [Pair; 6] = [
-            ("Tema", |v| Toggle::Light(!v), !s.light, ["Oscuro", "Claro"]),
+        let rows: [Pair; 5] = [
             ("Porcentaje", |v| Toggle::ShowUsed(!v), !s.show_used, ["Libre", "Usado"]),
             ("Tamaño", |v| Toggle::Large(!v), !s.large, ["Normal", "Grande"]),
             ("Siempre encima", Toggle::OnTop, s.on_top, ["Sí", "No"]),

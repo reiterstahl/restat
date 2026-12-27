@@ -2,6 +2,7 @@
 use crate::cli::{self, LoginEvent};
 use crate::profiles::{self, Account, Settings, View};
 use crate::quota::{self, Problem, Provider, Reading};
+use crate::themes::THEMES;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +18,8 @@ pub struct Clock {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Toggle {
-    Light(bool),
+    /// Posición en `themes::THEMES`.
+    Theme(usize),
     ShowUsed(bool),
     Large(bool),
     OnTop(bool),
@@ -49,6 +51,8 @@ pub enum Action {
     Opacity,
     Field,
     Install(Provider),
+    /// Esconde la ventana; restat sigue junto al reloj.
+    Close,
 }
 
 #[derive(Debug, PartialEq)]
@@ -66,6 +70,7 @@ pub enum Effect {
     Startup(bool),
     /// Cambió algo que la ventana debe aplicar: tamaño, siempre encima, opacidad.
     Window,
+    HideWindow,
     Save,
 }
 
@@ -132,7 +137,8 @@ impl Row {
     fn new(account: Account, reading: Option<Reading>, now: i64) -> Row {
         let mut r = Row {
             account,
-            was_out: reading.as_ref().is_some_and(|r| r.is_out(now)),
+            // Como estaba al leerla: si volvió con restat cerrado, también se avisa.
+            was_out: reading.as_ref().is_some_and(|r| r.is_out(r.read_at)),
             reading,
             problem: None,
             busy: false,
@@ -152,6 +158,11 @@ impl Row {
 
     pub fn needs_login(&self) -> bool {
         self.problem == Some(Problem::Login)
+    }
+
+    /// El correo se sigue mostrando aunque se haya vencido el ingreso.
+    pub fn who(&self) -> Option<&str> {
+        self.reading.as_ref()?.who.as_deref()
     }
 
     /// Lectura que se puede mostrar: una cuenta sin ingreso ya no la tiene.
@@ -386,7 +397,9 @@ impl App {
         let first = r.reading.is_none();
         r.busy = false;
         match result {
-            Ok(reading) => {
+            Ok(mut reading) => {
+                // Si esta vez no informó el correo, vale el último.
+                reading.who = reading.who.or_else(|| r.reading.as_mut()?.who.take());
                 let out = reading.is_out(c.now);
                 if r.was_out && !out && notify && !r.account.hidden {
                     fx.push(Effect::Notify {
@@ -432,6 +445,10 @@ impl App {
                 });
                 self.rows[i].account.hidden = false;
                 self.rows[i].problem = None;
+                // Pudo entrar con otra cuenta.
+                if let Some(q) = &mut self.rows[i].reading {
+                    q.who = None;
+                }
                 self.sync();
                 vec![Effect::CancelLogin, Effect::Save, self.read_one(i)]
             }
@@ -600,7 +617,7 @@ impl App {
             Action::Set(t) => {
                 let s = &mut self.settings;
                 match t {
-                    Toggle::Light(v) => s.light = v,
+                    Toggle::Theme(i) => s.theme = THEMES[i].id.into(),
                     Toggle::ShowUsed(v) => s.show_used = v,
                     Toggle::Large(v) => s.large = v,
                     Toggle::OnTop(v) => s.on_top = v,
@@ -613,6 +630,18 @@ impl App {
                 vec![Effect::Window, Effect::Save]
             }
             Action::Opacity | Action::Field => vec![],
+            Action::Close => {
+                let mut fx = vec![Effect::HideWindow];
+                // Windows suele guardar los íconos nuevos bajo la flechita: se avisa una vez.
+                if !std::mem::replace(&mut self.settings.told_tray, true) {
+                    fx.push(Effect::Notify {
+                        title: "restat sigue abierto".into(),
+                        text: "Está junto al reloj: clic para volver, clic derecho para salir.".into(),
+                    });
+                    fx.push(Effect::Save);
+                }
+                fx
+            }
             Action::Install(p) => vec![Effect::OpenUrl(
                 match p {
                     Provider::Codex => "https://learn.chatgpt.com/docs/codex/cli",
@@ -790,6 +819,44 @@ mod tests {
             assert!(!a.wants_text());
             assert!(a.act(Action::OpenBrowser, C).iter().any(|e| matches!(e, Effect::StartLogin(_))));
         }
+    }
+
+    #[test]
+    fn the_mail_survives_a_silent_read_but_not_a_new_login() {
+        let mut a = app(&[(50.0, 50.0)]);
+        let dir = a.rows[0].account.dir.clone();
+        let read = |who: Option<&str>| Ok(Reading { who: who.map(Into::into), read_at: C.now, ..Default::default() });
+        a.on_read(&dir, read(Some("ana@x.com")), C);
+        a.on_read(&dir, read(None), C);
+        assert_eq!(a.rows[0].who(), Some("ana@x.com"));
+        a.on_read(&dir, Err(Problem::Login), C);
+        assert_eq!(a.rows[0].who(), Some("ana@x.com"), "hace falta para saber con cuál volver a entrar");
+        a.act(Action::Relogin(0), C);
+        a.on_login(LoginEvent::Done, C);
+        assert_eq!(a.rows[0].who(), None);
+    }
+
+    #[test]
+    fn tells_when_a_quota_came_back_while_closed() {
+        let mut a = app(&[(0.0, 50.0), (40.0, 50.0)]);
+        // Se reabre dos horas después: la sesión agotada ya se renovó.
+        let cached = a.rows.iter().map(|r| (r.account.dir.clone(), r.reading.clone().unwrap())).collect();
+        let later = Clock { now: C.now + 7200, ms: 0 };
+        a = App::new(a.settings, cached, Path::new("/nada"), later);
+        let mut notices = |i: usize| {
+            let dir = a.rows[i].account.dir.clone();
+            let w = |m: i64| Some(Window { used: 5.0, resets_at: Some(later.now + m * 60), span_min: 300 });
+            let fx = a.on_read(&dir, Ok(Reading { session: w(200), week: w(3000), read_at: later.now, ..Default::default() }), later);
+            fx.iter().filter(|e| matches!(e, Effect::Notify { .. })).count()
+        };
+        assert_eq!((notices(0), notices(0), notices(1)), (1, 0, 0), "una sola vez, y solo la que estaba agotada");
+    }
+
+    #[test]
+    fn close_only_hides_and_explains_it_once() {
+        let mut a = app(&[(50.0, 50.0)]);
+        assert!(matches!(&a.act(Action::Close, C)[..], [Effect::HideWindow, Effect::Notify { .. }, Effect::Save]));
+        assert_eq!(a.act(Action::Close, C), vec![Effect::HideWindow]);
     }
 
     #[test]

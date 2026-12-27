@@ -32,6 +32,9 @@ pub enum View {
 pub struct Settings {
     pub accounts: Vec<Account>,
     pub view: View,
+    pub theme: String,
+    /// Solo para leer los ajustes de la 0.1.0, que tenía dos temas.
+    #[serde(skip_serializing)]
     pub light: bool,
     pub show_used: bool,
     pub large: bool,
@@ -40,6 +43,8 @@ pub struct Settings {
     pub week_range: bool,
     pub opacity: u8,
     pub pos: Option<(i32, i32)>,
+    /// Ya se explicó que cerrar solo esconde la ventana.
+    pub told_tray: bool,
 }
 
 impl Default for Settings {
@@ -47,6 +52,7 @@ impl Default for Settings {
         Settings {
             accounts: vec![],
             view: View::Dials,
+            theme: "restat".into(),
             light: false,
             show_used: false,
             large: false,
@@ -55,6 +61,7 @@ impl Default for Settings {
             week_range: false,
             opacity: 100,
             pos: None,
+            told_tray: false,
         }
     }
 }
@@ -89,6 +96,9 @@ impl Settings {
     pub fn load(dir: &Path) -> Settings {
         let mut s: Settings = read_json(&dir.join("ajustes.json")).unwrap_or_default();
         s.opacity = s.opacity.clamp(40, 100);
+        if std::mem::take(&mut s.light) {
+            s.theme = "claro".into();
+        }
         s
     }
 
@@ -216,5 +226,22 @@ mod tests {
         std::fs::write(home.join("ajustes.json"), "{roto").unwrap();
         assert_eq!(Settings::load(&home), Settings::default());
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn settings_from_0_1_0_keep_accounts_and_the_light_theme() {
+        let dir = std::env::temp_dir().join(format!("restat-ajustes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = r#"{"accounts":[{"provider":"codex","dir":"/a","name":"Mía"}],"view":"list","light":true,"opacity":75}"#;
+        std::fs::write(dir.join("ajustes.json"), old).unwrap();
+        let s = Settings::load(&dir);
+        assert_eq!((s.theme.as_str(), s.accounts[0].name.as_str(), s.view, s.opacity), ("claro", "Mía", View::List, 75));
+        s.save(&dir);
+        assert_eq!(Settings::load(&dir), s);
+        // Una lectura guardada por la 0.1.0 no trae el correo.
+        let q = r#"[["/a",{"session":null,"week":null,"plan":null,"resets":null,"extra":null,"read_at":5}]]"#;
+        std::fs::write(dir.join("lecturas.json"), q).unwrap();
+        assert_eq!(load_readings(&dir)[Path::new("/a")].read_at, 5);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

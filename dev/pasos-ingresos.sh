@@ -1,9 +1,9 @@
 sleep 3; procesos
-clic 310 17; xdotool type --delay 30 'Nueva'; sleep .2; shot 01-agregar
+clic 289 17; xdotool type --delay 30 'Nueva'; sleep .2; shot 01-agregar
 xdotool key Return; sleep 1.6; shot 02-codigo
 clic 288 81; sleep .4; shot 03-esperando
 sleep 5; shot 04-codex-lista
-clic 310 17; clic 262 65; clic 308 110; sleep .3; shot 05-claude
+clic 289 17; clic 262 65; clic 308 110; sleep .3; shot 05-claude
 clic 280 81; sleep 1.2; xdotool key ctrl+v; sleep .3; shot 06-claude-pega-el-codigo-de-codex
 xdotool key Return; sleep 1.2; shot 07-claude-rechazado
 clic 280 81; sleep 1; xdotool key ctrl+a; xdotool type --delay 25 'abc123#ok'; sleep .2; shot 08-claude-codigo

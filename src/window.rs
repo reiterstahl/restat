@@ -4,6 +4,7 @@ use restat::canvas::{Canvas, Fonts};
 use restat::cli::{self, Login, LoginEvent};
 use restat::profiles::{self, Account, Settings};
 use restat::quota::{duration, Problem, Reading};
+use restat::themes::Theme;
 use restat::views;
 use std::cell::RefCell;
 use std::mem::{size_of, zeroed};
@@ -65,7 +66,7 @@ struct Win {
     sliding: bool,
     tracking: bool,
     icon: HICON,
-    icon_key: (i32, bool),
+    icon_key: (i32, bool, &'static str),
     animating: bool,
     rescaling: bool,
     taskbar_created: u32,
@@ -76,7 +77,8 @@ thread_local!(static WIN: RefCell<Option<Win>> = const { RefCell::new(None) });
 /// Lo que solo puede hacerse con el estado suelto, porque Windows vuelve a llamarnos adentro.
 #[derive(Default)]
 struct After {
-    menu: bool,
+    /// Abrir el menú: desde el ícono de la bandeja o desde la ventana.
+    menu: Option<bool>,
     focus: bool,
     quit: bool,
 }
@@ -92,8 +94,8 @@ fn with(f: impl FnOnce(&mut Win) -> After) {
             SetForegroundWindow(hwnd);
             SetFocus(hwnd);
         }
-        if a.menu {
-            menu(hwnd);
+        if let Some(from_tray) = a.menu {
+            menu(hwnd, from_tray);
         }
         if a.quit {
             DestroyWindow(hwnd);
@@ -181,7 +183,7 @@ pub fn run() {
             sliding: false,
             tracking: false,
             icon: null_mut(),
-            icon_key: (-1, false),
+            icon_key: (-1, false, ""),
             animating: false,
             rescaling: false,
             taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
@@ -239,7 +241,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             w.drop_window();
             After::default()
         }),
-        WM_RBUTTONUP => with(|_| After { menu: true, ..Default::default() }),
+        WM_RBUTTONUP => with(|_| After { menu: Some(false), ..Default::default() }),
         WM_CHAR => with(|w| match char::from_u32(wp as u32).filter(|c| !c.is_control()) {
             Some(c) => w.key(Key::Char(c)),
             None => After::default(),
@@ -270,7 +272,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 w.show(show);
                 After { focus: show, ..Default::default() }
             }),
-            WM_RBUTTONUP | WM_CONTEXTMENU => with(|_| After { menu: true, ..Default::default() }),
+            WM_RBUTTONUP | WM_CONTEXTMENU => with(|_| After { menu: Some(true), ..Default::default() }),
             _ => {}
         },
         WM_COMMAND => with(|w| match wp & 0xFFFF {
@@ -286,6 +288,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             MENU_QUIT => After { quit: true, ..Default::default() },
             _ => After::default(),
+        }),
+        // Alt+F4 también esconde.
+        WM_CLOSE => with(|w| {
+            let c = w.clock();
+            let fx = w.app.act(Action::Close, c);
+            w.finish(fx)
         }),
         WM_DESTROY => {
             with(|w| {
@@ -310,13 +318,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     0
 }
 
-unsafe fn menu(hwnd: HWND) {
+/// Salir está solo en el ícono junto al reloj: la ventana se esconde, no se termina.
+unsafe fn menu(hwnd: HWND, from_tray: bool) {
     let m = CreatePopupMenu();
     let shown = IsWindowVisible(hwnd) != 0;
     AppendMenuW(m, MF_STRING, MENU_TOGGLE, wide(if shown { "Ocultar" } else { "Mostrar" }).as_ptr());
     AppendMenuW(m, MF_STRING, MENU_REFRESH, wide("Actualizar ahora").as_ptr());
-    AppendMenuW(m, MF_SEPARATOR, 0, null());
-    AppendMenuW(m, MF_STRING, MENU_QUIT, wide("Salir").as_ptr());
+    if from_tray {
+        AppendMenuW(m, MF_SEPARATOR, 0, null());
+        AppendMenuW(m, MF_STRING, MENU_QUIT, wide("Salir").as_ptr());
+    }
     let mut p: POINT = zeroed();
     GetCursorPos(&mut p);
     // Sin esto el menú no se cierra al tocar afuera.
@@ -420,8 +431,10 @@ impl Win {
         unsafe { ShowWindow(self.hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
         if show {
             self.apply_top();
-            self.paint();
         }
+        // Al volver no tiene que seguir encendido el botón que la escondió.
+        (self.app.hover, self.app.hover_window, self.tracking) = (None, false, false);
+        self.paint();
     }
 
     /// Termina el arrastre y recuerda el lugar, siempre dentro de la pantalla.
@@ -452,7 +465,8 @@ impl Win {
     fn update_icon(&mut self, c: Clock) {
         let best = self.app.best(c.now).map(|b| b.0).and_then(|i| self.app.rows[i].shown());
         let main = best.and_then(|q| q.session.as_ref().or(q.week.as_ref())).map(|w| w.at(c.now).free);
-        let key = (main.map_or(0, |f| f.round() as i32), self.app.visible().next().is_some());
+        let theme = Theme::find(&self.app.settings.theme);
+        let key = (main.map_or(0, |f| f.round() as i32), self.app.visible().next().is_some(), theme.id);
         if key == self.icon_key {
             return;
         }
@@ -461,7 +475,7 @@ impl Win {
         unsafe {
             let px = GetSystemMetricsForDpi(SM_CXSMICON, self.dpi).max(16);
             let mut cv = Canvas::new(&self.fonts, px as f32, px as f32, 1.0);
-            views::logo(&mut cv, 0.0, 0.0, px as f32, main.unwrap_or(0.0) as f32 / 100.0);
+            views::logo(&mut cv, 0.0, 0.0, px as f32, main.unwrap_or(0.0) as f32 / 100.0, &theme.skin());
             let mut bits = null_mut();
             let color = CreateDIBSection(null_mut(), &bitmap_info(px, px), DIB_RGB_COLORS, &mut bits, null_mut(), 0);
             if color.is_null() {
@@ -502,7 +516,8 @@ impl Win {
     fn notify(&self, title: &str, text: &str) {
         let mut d = self.tray_data();
         d.uFlags = NIF_INFO;
-        d.dwInfoFlags = NIIF_USER | NIIF_NOSOUND;
+        d.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_NOSOUND;
+        d.hBalloonIcon = unsafe { LoadIconW(GetModuleHandleW(null()), 1 as PCWSTR) };
         copy_into(&mut d.szInfoTitle, title);
         copy_into(&mut d.szInfo, text);
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
@@ -580,6 +595,7 @@ impl Win {
                 Effect::Notify { title, text } => self.notify(&title, &text),
                 Effect::Startup(on) => set_startup(on),
                 Effect::Window => self.apply_top(),
+                Effect::HideWindow => self.show(false),
                 Effect::Save => {
                     self.app.settings.save(&self.dir);
                     let all: Vec<_> = self.app.rows.iter().filter_map(|r| Some((r.account.dir.clone(), r.reading.clone()?))).collect();

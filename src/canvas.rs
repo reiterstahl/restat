@@ -13,6 +13,11 @@ impl Rgba {
     pub fn alpha(self, a: f32) -> Rgba {
         Rgba(self.0, self.1, self.2, self.3 * a)
     }
+    /// Mezcla con otro color: 0 lo deja igual, 1 da el otro.
+    pub fn mix(self, to: Rgba, k: f32) -> Rgba {
+        let f = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
+        Rgba(f(self.0, to.0), f(self.1, to.1), f(self.2, to.2), self.3)
+    }
     fn color(self) -> Color {
         Color::from_rgba8(self.0, self.1, self.2, (self.3.clamp(0.0, 1.0) * 255.0).round() as u8)
     }

@@ -25,6 +25,9 @@ fn main() {
     std::thread::sleep(Duration::from_millis(400));
     match (codex, args.first().map(String::as_str)) {
         (true, Some("app-server")) => run_codex(&dir),
+        (false, Some("auth")) if args.get(1).is_some_and(|a| a == "status") => {
+            println!("{{\n  \"loggedIn\": true,\n  \"email\": \"ana@cliente.example\",\n  \"orgName\": \"Cliente S. A.\"\n}}")
+        }
         (false, Some("auth")) => login_claude(&dir),
         (false, Some("-p")) => usage_claude(&dir),
         _ => std::process::exit(2),
@@ -39,11 +42,12 @@ fn run_codex(dir: &Path) {
         match v["method"].as_str().unwrap_or("") {
             "initialize" => say(json!({"id":id,"result":{"userAgent":"falso"}})),
             "account/read" => {
-                let a = if file.is_file() { json!({"type":"chatgpt"}) } else { Value::Null };
+                let a = if file.is_file() { json!({"type":"chatgpt","email":"ana@ejemplo.com","planType":"plus"}) } else { Value::Null };
                 say(json!({"id":id,"result":{"account":a}}))
             }
             "account/rateLimits/read" => {
-                let work = dir.to_string_lossy().ends_with("trabajo");
+                // El archivo `volvio` simula que la cuota se renovó.
+                let work = dir.to_string_lossy().ends_with("trabajo") && !dir.join("volvio").is_file();
                 let (s, w) = if work { (100, 69) } else { (38, 52) };
                 say(json!({"id":id,"result":{"rateLimits":{"planType":"plus",
                     "primary":{"usedPercent":s,"windowDurationMins":300,"resetsAt":now()+3900},

@@ -4,6 +4,7 @@ use restat::canvas::Fonts;
 use restat::cli::LoginEvent;
 use restat::profiles::{Account, Settings, View};
 use restat::quota::{Problem, Provider, Reading, Window};
+use restat::themes::{BRAND, THEMES};
 use restat::views::{draw, logo};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,13 +27,20 @@ fn main() {
         ("Lab", Provider::Claude, "Claude Pro", 5.0, 20, 40.0, 6000),
         ("Otra", Provider::Claude, "Claude Pro", 55.0, 120, 50.0, 6000),
     ];
+    let who = |i: usize| ["ana@ejemplo.com", "ana@cliente.example · Cliente S. A.", "hola@estudio.example", "ana.trabajo@ejemplo.com"][i % 4].to_string();
     let app = |n: usize| {
         let (mut s, mut q) = (Settings::default(), HashMap::new());
         for (i, (name, provider, plan, sf, sm, wf, wm)) in base.iter().take(n).enumerate() {
             let dir = PathBuf::from(format!("/demo/{i}"));
             let w = |f: f64, m: i64, span_min| Some(Window { used: 100.0 - f, resets_at: Some(c.now + m * 60), span_min });
-            let mut r =
-                Reading { session: w(*sf, *sm, 300), week: w(*wf, *wm, 10_080), plan: Some(plan.to_string()), read_at: c.now - 120, ..Default::default() };
+            let mut r = Reading {
+                session: w(*sf, *sm, 300),
+                week: w(*wf, *wm, 10_080),
+                plan: Some(plan.to_string()),
+                who: Some(who(i)),
+                read_at: c.now - 120,
+                ..Default::default()
+            };
             if i == 0 {
                 r.resets = Some((2, Some(c.now + 7 * 86_400)));
             }
@@ -111,18 +119,27 @@ fn main() {
     a.settings.opacity = 75;
     save("ajustes", &a);
     let mut a = app(5);
-    a.settings.light = true;
+    a.settings.theme = "claro".into();
     save("claro-diales", &a);
     a.settings.view = View::Horizon;
     save("claro-horizonte", &a);
     a.settings.view = View::Dials;
-    a.settings.light = false;
+    a.settings.theme = "restat".into();
     a.settings.show_used = true;
     save("usado", &a);
+    for t in &THEMES {
+        let mut a = app(5);
+        a.settings.theme = t.id.into();
+        save(&format!("tema-{}", t.id), &a);
+        a.screen = Screen::Settings;
+        save(&format!("tema-{}-ajustes", t.id), &a);
+        a.screen = Screen::Detail(1);
+        save(&format!("tema-{}-detalle", t.id), &a);
+    }
     // El ícono del programa sale del mismo dibujo que la ventana.
     for px in [16u32, 20, 24, 32, 48, 64, 256] {
         let mut cv = restat::canvas::Canvas::new(&fonts, px as f32, px as f32, 1.0);
-        logo(&mut cv, 0.0, 0.0, px as f32, 0.7);
+        logo(&mut cv, 0.0, 0.0, px as f32, 0.7, &BRAND);
         cv.pix.save_png(out.join(format!("icono-{px}.png"))).unwrap();
     }
 }

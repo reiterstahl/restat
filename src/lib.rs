@@ -6,4 +6,5 @@ pub mod canvas;
 pub mod cli;
 pub mod profiles;
 pub mod quota;
+pub mod themes;
 pub mod views;
