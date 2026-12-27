@@ -8,6 +8,7 @@
 ![Rust](https://img.shields.io/badge/Rust-2021-F5AE8C?labelColor=0F1F2A&logo=rust&logoColor=white)
 ![Versión 0.2.0](https://img.shields.io/badge/versión-0.2.0-9CBCFF?labelColor=0F1F2A)
 ![Un solo .exe de 1,4 MB](https://img.shields.io/badge/un_solo_.exe-1,4_MB-DAFF9C?labelColor=0F1F2A)
+[![Licencia MIT](https://img.shields.io/badge/licencia-MIT-6BEBCB?labelColor=0F1F2A)](LICENSE)
 
 </div>
 
@@ -40,6 +41,8 @@ Hay doce, ocho oscuros y cuatro claros. El logo y el ícono junto al reloj toman
 <img src="docs/temas.png" alt="Los doce temas: restat, Reiterstahl, Medianoche, Violeta, Cereza, Bosque, Grafito, Negro, Claro, Papel, Cielo, Rosa" />
 
 ## Uso
+
+Por ahora no hay una descarga lista: se [compila con Docker](#desarrollo) en un par de comandos.
 
 Abrí `restat.exe`; no se instala. Las cuentas que ya tengas en la PC aparecen solas.
 
@@ -141,8 +144,10 @@ El tema **Reiterstahl** usa la paleta de [reiterstahl.me](https://reiterstahl.me
 - Colores: [`src/themes.rs`](src/themes.rs); una prueba exige contraste suficiente en cada tema
 - Letra: [Asap](https://github.com/Omnibus-Type/Asap), en cuatro pesos y con cifras del mismo ancho, para que los números no bailen al cambiar
 
-## Créditos
+## Licencia y créditos
 
-La idea viene de [CodexBar](https://github.com/steipete/CodexBar), de Peter Steinberger (MIT). El código y el diseño de restat son propios. Asap se distribuye con licencia [OFL](assets/letra/OFL.txt).
+restat se distribuye con licencia [MIT](LICENSE). La letra Asap, con licencia [OFL](assets/letra/OFL.txt).
+
+La idea viene de [CodexBar](https://github.com/steipete/CodexBar), de Peter Steinberger. El código y el diseño de restat son propios.
 
 restat no está afiliado a OpenAI ni a Anthropic.
