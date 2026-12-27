@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="restat-title restat-desc">
+  <title id="restat-title">restat</title>
+  <desc id="restat-desc">A lowercase r inside a partially filled circular quota gauge.</desc>
+  <defs>
+    <linearGradient id="restat-tile" x1="18" y1="8" x2="112" y2="124" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#172D36"/>
+      <stop offset="1" stop-color="#0B1522"/>
+    </linearGradient>
+    <linearGradient id="restat-accent" x1="34" y1="90" x2="94" y2="37" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#23D3BC"/>
+      <stop offset=".58" stop-color="#78F2CC"/>
+      <stop offset="1" stop-color="#DAFF9C"/>
+    </linearGradient>
+  </defs>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      #restat-level {
+        animation: restat-read 1350ms cubic-bezier(.2,.75,.25,1) both;
+      }
+      @keyframes restat-read {
+        0%   { stroke-dasharray: 8 100; }
+        72%  { stroke-dasharray: 74 100; }
+        100% { stroke-dasharray: 70 100; }
+      }
+    }
+  </style>
+
+  <rect x="4" y="4" width="120" height="120" rx="29" fill="url(#restat-tile)" stroke="#42616A" stroke-width="1.5"/>
+  <g fill="none" stroke-width="8.5" stroke-linecap="round">
+    <path d="M36.423 91.577 A39 39 0 1 1 91.577 91.577" stroke="#39555C"/>
+    <path id="restat-level" d="M36.423 91.577 A39 39 0 1 1 91.577 91.577"
+          pathLength="100" stroke="url(#restat-accent)" stroke-dasharray="70 100"/>
+  </g>
+
+  <path d="M54 83V53 M54 67C54 58.75 60.75 53 69.5 53H75.5"
+        fill="none" stroke="#EFFAF7" stroke-width="9" stroke-linecap="round"/>
+</svg>
