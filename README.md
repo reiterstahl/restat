@@ -6,9 +6,13 @@
 
 ![Windows 10 y 11](https://img.shields.io/badge/Windows-10_y_11-6BEBCB?labelColor=0F1F2A)
 ![Rust](https://img.shields.io/badge/Rust-2021-F5AE8C?labelColor=0F1F2A&logo=rust&logoColor=white)
-![Versión 0.2.0](https://img.shields.io/badge/versión-0.2.0-9CBCFF?labelColor=0F1F2A)
+![Versión 0.2.1](https://img.shields.io/badge/versión-0.2.1-9CBCFF?labelColor=0F1F2A)
 ![Un solo .exe de 1,4 MB](https://img.shields.io/badge/un_solo_.exe-1,4_MB-DAFF9C?labelColor=0F1F2A)
 [![Licencia MIT](https://img.shields.io/badge/licencia-MIT-6BEBCB?labelColor=0F1F2A)](LICENSE)
+
+<br>
+
+**[Descargar restat.exe](https://github.com/reiterstahl/restat/releases/latest/download/restat.exe)**
 
 </div>
 
@@ -42,9 +46,9 @@ Hay doce, ocho oscuros y cuatro claros. El logo y el ícono junto al reloj toman
 
 ## Uso
 
-Por ahora no hay una descarga lista: se [compila con Docker](#desarrollo) en un par de comandos.
+[Descargá `restat.exe`](https://github.com/reiterstahl/restat/releases/latest/download/restat.exe) y abrilo; no se instala. Las cuentas que ya tengas en la PC aparecen solas.
 
-Abrí `restat.exe`; no se instala. Las cuentas que ya tengas en la PC aparecen solas.
+El archivo no está firmado, así que Windows puede advertirte la primera vez: **Más información** → **Ejecutar de todas formas**. Para actualizar, salí de restat y reemplazá el archivo; tus cuentas y ajustes se conservan.
 
 Hace falta el CLI oficial de cada servicio que uses: [Codex](https://learn.chatgpt.com/docs/codex/cli) o [Claude Code](https://code.claude.com/docs/en/setup).
 
@@ -53,7 +57,7 @@ Hace falta el CLI oficial de cada servicio que uses: [Codex](https://learn.chatg
 | Mover la ventana | Arrastrala desde cualquier lado |
 | Agregar una cuenta | **+** |
 | Ver el correo de una cuenta | Pasá el mouse por encima, o clic para ver el detalle |
-| Renombrar u ocultar una cuenta | Clic en la cuenta |
+| Renombrar, ocultar o volver a entrar en una cuenta | Clic en la cuenta |
 | Actualizar ahora | Clic en el logo, o F5 |
 | Cerrar la ventana | **✕**: se esconde y restat sigue junto al reloj |
 | Volver a verla | Clic en el ícono junto al reloj |
@@ -146,7 +150,7 @@ El tema **Reiterstahl** usa la paleta de [reiterstahl.me](https://reiterstahl.me
 
 ## Licencia y créditos
 
-restat se distribuye con licencia [MIT](LICENSE). La letra Asap, con licencia [OFL](assets/letra/OFL.txt).
+restat se distribuye con licencia [MIT](LICENSE). La letra Asap, con licencia [OFL](assets/letra/OFL.txt). Las bibliotecas que incluye el .exe están en [LICENCIAS-DE-TERCEROS.txt](LICENCIAS-DE-TERCEROS.txt).
 
 La idea viene de [CodexBar](https://github.com/steipete/CodexBar), de Peter Steinberger. El código y el diseño de restat son propios.
 

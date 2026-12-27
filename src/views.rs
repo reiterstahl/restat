@@ -640,7 +640,7 @@ impl Ui<'_, '_> {
         self.dial(r, 10.0, HEAD + 9.0, 96.0, Some(word));
         let Some(q) = r.shown() else {
             self.c.text(122.0, HEAD + 60.0, &self.tip(r), 12.0, Regular, t.muted, Left);
-            return self.facts(r.who(), &[]);
+            return self.facts(i, r.who(), &[]);
         };
         let lines: Vec<_> = [("Sesión", &q.session), ("Semana", &q.week)].into_iter().filter_map(|(l, w)| Some((l, w.as_ref()?))).collect();
         let mut y = HEAD + 57.0 - 21.0 * lines.len() as f32;
@@ -681,14 +681,15 @@ impl Ui<'_, '_> {
         if let Some(p) = r.problem {
             facts.push(problem_text(p, r.account.provider));
         }
-        self.facts(r.who(), &facts)
+        self.facts(i, r.who(), &facts)
     }
 
     /// Pie del detalle: de quién es la cuenta y lo demás que se sepa.
-    fn facts(&mut self, who: Option<&str>, facts: &[String]) -> f32 {
+    fn facts(&mut self, i: usize, who: Option<&str>, facts: &[String]) -> f32 {
         let (t, mut y) = (self.t, HEAD + 114.0);
         self.c.hline(0.0, y, WIDTH, t.line);
-        let who = self.c.fit(who.unwrap_or("El CLI no dice de qué cuenta es"), 12.5, Medium, WIDTH - 24.0);
+        let who = self.c.fit(who.unwrap_or("El CLI no dice de qué cuenta es"), 12.5, Medium, WIDTH - 126.0);
+        self.link(WIDTH - 12.0, y + 19.0, "Volver a entrar", Action::Relogin(i), "");
         self.c.text(12.0, y + 19.0, &who, 12.5, Medium, t.text, Left);
         y += 19.0;
         for f in facts {

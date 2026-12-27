@@ -5,4 +5,5 @@ clic 342 32; clic 230 17; shot 04-lista
 clic 256 17; clic 72 53; shot 05-horizonte-7d
 clic 204 17; clic 90 80; sleep .3; shot 06-detalle
 clic 289 17; xdotool type --delay 30 'Yo'; xdotool key Return; sleep .3; shot 07-renombrada
-clic 19 17
+clic 305 165; sleep 1.5; shot 08-volver-a-entrar; procesos
+clic 19 17; sleep .8; procesos
