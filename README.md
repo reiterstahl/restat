@@ -1,157 +1,189 @@
 <div align="center">
 
-<img src="docs/portada.png" alt="restat: la cuota de Codex y Claude Code, siempre a la vista. A la derecha, la ventana con cuatro cuentas en diales y en cinta." />
+<img src="docs/en/portada.png" alt="restat: your Codex and Claude Code quota, always in sight. On the right, the window with four accounts as dials and as a strip." />
 
 <br><br>
 
-![Windows 10 y 11](https://img.shields.io/badge/Windows-10_y_11-6BEBCB?labelColor=0F1F2A)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10_and_11-6BEBCB?labelColor=0F1F2A)
 ![Rust](https://img.shields.io/badge/Rust-2021-F5AE8C?labelColor=0F1F2A&logo=rust&logoColor=white)
-![Versión 0.2.1](https://img.shields.io/badge/versión-0.2.1-9CBCFF?labelColor=0F1F2A)
-![Un solo .exe de 1,4 MB](https://img.shields.io/badge/un_solo_.exe-1,4_MB-DAFF9C?labelColor=0F1F2A)
-[![Licencia MIT](https://img.shields.io/badge/licencia-MIT-6BEBCB?labelColor=0F1F2A)](LICENSE)
+![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-9CBCFF?labelColor=0F1F2A)
+![A single 1.5 MB .exe](https://img.shields.io/badge/single_.exe-1.5_MB-DAFF9C?labelColor=0F1F2A)
+[![MIT license](https://img.shields.io/badge/license-MIT-6BEBCB?labelColor=0F1F2A)](LICENSE)
 
 <br>
 
-**[Descargar restat.exe](https://github.com/reiterstahl/restat/releases/latest/download/restat.exe)**
+**[Download restat.exe](https://github.com/reiterstahl/restat/releases/latest/download/restat.exe)**
+
+English · [Español](README.es.md)
 
 </div>
 
-restat muestra cuánta cuota te queda en Codex y en Claude Code, con todas tus cuentas juntas, en una ventanita que se queda encima de lo demás. Te dice qué cuenta conviene usar ahora y cuándo vuelve la que se agotó.
+restat shows how much quota you have left in Codex and Claude Code, with all your accounts together, in a small window that stays on top of everything else. It tells you which account to use now and when the one you used up is coming back.
 
-## Cómo se lee
+## How to read it
 
-<img src="docs/lectura.png" alt="Un dial con sus partes: el arco de afuera y el número son la sesión de 5 horas; el arco de adentro, la semana; la rayita, el ritmo para llegar a la renovación." />
+<img src="docs/en/lectura.png" alt="A dial and its parts: the outer arc and the number are the 5-hour session; the inner arc is the week; the tick is the pace you need to make it to the renewal." />
 
-## Vistas
+## Views
 
-| Lista | Horizonte |
+| List | Horizon |
 |:---:|:---:|
-| <img src="docs/lista.png" width="356" alt="Lista: sesión y semana de cinco cuentas en barras" /> | <img src="docs/horizonte-7d.png" width="356" alt="Horizonte: cómo se gasta y se renueva cada cuenta en 7 días" /> |
-| Sesión y semana, cuenta por cuenta | Hasta cuándo te alcanza cada una, en 5 horas o 7 días |
-| **Detalle** | **Ajustes** |
-| <img src="docs/detalle-1.png" width="356" alt="Detalle de una cuenta: correo, horas exactas de renovación y uso extra" /> | <img src="docs/ajustes.png" width="356" alt="Ajustes: temas, porcentaje, tamaño, siempre encima, abrir con Windows, avisos y opacidad" /> |
-| Con qué correo entraste, horas exactas y uso extra | Tema, tamaño, opacidad y avisos |
+| <img src="docs/en/lista.png" width="356" alt="List: session and week for five accounts as bars" /> | <img src="docs/en/horizonte-7d.png" width="356" alt="Horizon: how each account is spent and renewed over 7 days" /> |
+| Session and week, account by account | How long each one will last, over 5 hours or 7 days |
+| **Detail** | **History** |
+| <img src="docs/en/detalle-1.png" width="356" alt="Detail of an account: email, exact renewal times and extra usage" /> | <img src="docs/en/historial-1.png" width="356" alt="History of an account: how much of the week was spent each day, and how much of each week expired unused" /> |
+| Which email you signed in with, exact times and extra usage | What you spend per day, and how much of each week expired unused |
 
-En la portada están las otras dos: **Diales**, con la que abre, y **Cinta**, para cuando querés que casi no ocupe lugar.
+The other two are in the picture at the top: **Dials**, the one it opens with, and **Strip**, for when you want it to take up almost no space.
 
-## Avisos
+## The icon next to the clock
 
-Cuando una cuenta agotada vuelve a tener cuota, Windows te muestra una notificación. Si volvió mientras restat estaba cerrado, te avisa al abrirlo. Se apaga en Ajustes.
+<img src="docs/icono.gif" width="96" align="right" alt="The icon: the arc empties, beats twice and moves on to the next account; then it fills up and shines" />
 
-## Temas
-
-Hay doce, ocho oscuros y cuatro claros. El logo y el ícono junto al reloj toman los colores del tema.
-
-<img src="docs/temas.png" alt="Los doce temas: restat, Reiterstahl, Medianoche, Violeta, Cereza, Bosque, Grafito, Negro, Claro, Papel, Cielo, Rosa" />
-
-## Uso
-
-[Descargá `restat.exe`](https://github.com/reiterstahl/restat/releases/latest/download/restat.exe) y abrilo; no se instala. Las cuentas que ya tengas en la PC aparecen solas.
-
-El archivo no está firmado, así que Windows puede advertirte la primera vez: **Más información** → **Ejecutar de todas formas**. Para actualizar, salí de restat y reemplazá el archivo; tus cuentas y ajustes se conservan.
-
-Hace falta el CLI oficial de cada servicio que uses: [Codex](https://learn.chatgpt.com/docs/codex/cli) o [Claude Code](https://code.claude.com/docs/en/setup).
-
-| Para | Hacé esto |
-|---|---|
-| Mover la ventana | Arrastrala desde cualquier lado |
-| Agregar una cuenta | **+** |
-| Ver el correo de una cuenta | Pasá el mouse por encima, o clic para ver el detalle |
-| Renombrar, ocultar o volver a entrar en una cuenta | Clic en la cuenta |
-| Actualizar ahora | Clic en el logo, o F5 |
-| Cerrar la ventana | **✕**: se esconde y restat sigue junto al reloj |
-| Volver a verla | Clic en el ícono junto al reloj |
-| Salir de restat | Clic derecho en el ícono junto al reloj |
-
-### Agregar una cuenta
-
-<img src="docs/codex-codigo.png" width="356" align="right" alt="Ingreso a Codex: el código y el botón Copiar y abrir" />
-
-No hace falta abrir una terminal.
-
-- **Codex:** restat muestra un código, lo copia y abre la página donde se pega.
-- **Claude:** se abre el navegador. Si te da un código, lo pegás en la ventana.
-
-Cada cuenta vive en su propia carpeta (`.codex`, `.codex-2`, `.claude`, `.claude-2`…), así que no se pisan entre sí.
+The icon is the logo, alive: its arc shows the level of your best account. When an account runs out, the arc empties, beats twice and moves on to the next one. When its quota is back, the arc fills up and shines. If animations are turned off in Windows, it stays still.
 
 <br clear="right">
 
-## Privacidad
+## Notifications
 
-restat no lee tus credenciales ni se conecta a internet por su cuenta. Le pregunta la cuota a los CLI oficiales, que ya manejan sus propios ingresos. Consultar no gasta cuota.
+| When | What it tells you |
+|---|---|
+| A used-up account has quota again | Which one, and how much is free. If it happened while restat was closed, you'll know when you open it |
+| At this pace, an account won't make it to its renewal | How long until it runs out, and which account to switch to. It comes about 30 minutes ahead for the session and 12 hours ahead for the week, once per renewal |
+| There's a new version | Only if you turn it on |
+
+Each one can be turned on or off in Settings.
+
+## Themes
+
+There are twelve: eight dark and four light. The logo and the icon next to the clock take on the theme's colors.
+
+<img src="docs/en/temas.png" alt="The twelve themes: restat, Reiterstahl, Midnight, Violet, Cherry, Forest, Graphite, Black, Light, Paper, Sky, Pink" />
+
+## Using it
+
+[Download `restat.exe`](https://github.com/reiterstahl/restat/releases/latest/download/restat.exe) and open it; there's nothing to install. The accounts you already have on the PC show up by themselves. It starts in Spanish if your Windows is in Spanish, and in English otherwise; you can change it in Settings.
+
+The file isn't signed, so Windows may warn you the first time: **More info** → **Run anyway**. To update, quit restat and replace the file; your accounts, settings and history are kept.
+
+You need the official CLI of each service you use: [Codex](https://learn.chatgpt.com/docs/codex/cli) or [Claude Code](https://code.claude.com/docs/en/setup).
+
+| To | Do this |
+|---|---|
+| Move the window | Drag it from anywhere |
+| Open a terminal with the recommended account | Click its name, at the top |
+| Open a terminal with another account, or see its history | Click the account |
+| Rename, hide or sign in again to an account | Click the account |
+| Add an account | **+** |
+| See an account's email | Hover over it |
+| Refresh now | Click the logo, or press F5 |
+| Close the window | **✕**: it hides, and restat stays next to the clock |
+| Bring it back | Click the icon next to the clock |
+| Quit restat | Right-click the icon next to the clock |
+
+restat reads your quota every 5 minutes, and also right after each renewal.
+
+### Adding an account
+
+<img src="docs/en/codex-codigo.png" width="356" align="right" alt="Signing in to Codex: the code and the Copy and open button" />
+
+No terminal needed.
+
+- **Codex:** restat shows a code, copies it and opens the page where you paste it.
+- **Claude:** your browser opens. If it gives you a code, paste it in the window.
+
+Each account lives in its own folder (`.codex`, `.codex-2`, `.claude`, `.claude-2`…), so they never overwrite each other.
+
+<br clear="right">
+
+### The terminal
+
+It opens PowerShell in your user folder with that account already chosen: type `codex` or `claude` and you're in. Only that window changes; other terminals keep using your main account.
+
+## Privacy
+
+restat doesn't read your credentials. It asks the official CLIs for your quota, and they already manage their own sign-ins. Checking doesn't use up quota.
 
 ```mermaid
 flowchart LR
-  R[restat] <-->|codex app-server| X[CLI de Codex] <--> O[OpenAI]
-  R <-->|claude get_usage| C[CLI de Claude Code] <--> A[Anthropic]
+  R[restat] <-->|codex app-server| X[Codex CLI] <--> O[OpenAI]
+  R <-->|claude get_usage| C[Claude Code CLI] <--> A[Anthropic]
 ```
 
-En `%LOCALAPPDATA%\restat` quedan los ajustes y la última lectura, que incluye el correo de cada cuenta. Si la app se cierra por un error, el detalle queda ahí mismo, en `error.log`.
+The only connection restat makes by itself is asking GitHub, once a day, which version is the latest. It's off until you turn it on in Settings, and it sends nothing about you or your accounts.
 
-## Tecnologías
+Your settings, the last reading and the history are stored in `%LOCALAPPDATA%\restat`, including each account's email. If the app closes because of an error, the details are there too, in `error.log`.
 
-| Parte | Con qué |
+## Technology
+
+| Part | Built with |
 |---|---|
-| Lenguaje | Rust, edición 2021 |
-| Ventana, bandeja y avisos | Win32 directo, con [`windows-sys`](https://crates.io/crates/windows-sys). Sin navegador embebido ni .NET |
-| Dibujo | [`tiny-skia`](https://crates.io/crates/tiny-skia) para las formas y [`ab_glyph`](https://crates.io/crates/ab_glyph) para el texto |
-| Datos y fechas | [`serde`](https://crates.io/crates/serde), `serde_json` y [`chrono`](https://crates.io/crates/chrono) |
-| Compilación | Desde Linux, en Docker, con mingw-w64 |
-| Pruebas | Pruebas unitarias, y Wine con CLI falsos para usar la ventana con mouse y teclado |
+| Language | Rust, 2021 edition |
+| Window, tray and notifications | Plain Win32, through [`windows-sys`](https://crates.io/crates/windows-sys). No embedded browser and no .NET |
+| Drawing | [`tiny-skia`](https://crates.io/crates/tiny-skia) for shapes and [`ab_glyph`](https://crates.io/crates/ab_glyph) for text |
+| Data and dates | [`serde`](https://crates.io/crates/serde), `serde_json` and [`chrono`](https://crates.io/crates/chrono) |
+| Build | From Linux, in Docker, with mingw-w64 |
+| Tests | Unit tests, plus Wine with fake CLIs to use the window with mouse and keyboard |
 
-### El código
+### The code
 
-| Archivo | Qué hace |
+Comments in the code are in Spanish.
+
+| File | What it does |
 |---|---|
-| [`src/quota.rs`](src/quota.rs) | Interpreta la cuota de cada servicio y calcula el ritmo |
-| [`src/cli.rs`](src/cli.rs) | Conversa con los CLI: lecturas e ingresos |
-| [`src/profiles.rs`](src/profiles.rs) | Encuentra las cuentas y guarda los ajustes |
-| [`src/app.rs`](src/app.rs) | El estado de la app y qué hace cada acción |
-| [`src/views.rs`](src/views.rs) | Dibuja cada pantalla |
-| [`src/themes.rs`](src/themes.rs) | Los doce temas |
-| [`src/canvas.rs`](src/canvas.rs) | Formas, arcos y texto |
-| [`src/window.rs`](src/window.rs) | Todo lo propio de Windows |
+| [`src/quota.rs`](src/quota.rs) | Understands each service's quota and works out the pace |
+| [`src/cli.rs`](src/cli.rs) | Talks to the CLIs: readings, sign-ins and the terminal |
+| [`src/profiles.rs`](src/profiles.rs) | Finds the accounts and stores the settings |
+| [`src/history.rs`](src/history.rs) | Builds the history from the readings |
+| [`src/app.rs`](src/app.rs) | The app's state and what each action does |
+| [`src/views.rs`](src/views.rs) | Draws each screen |
+| [`src/wink.rs`](src/wink.rs) | The movement of the icon next to the clock |
+| [`src/lang.rs`](src/lang.rs) | English and Spanish |
+| [`src/themes.rs`](src/themes.rs) | The twelve themes |
+| [`src/canvas.rs`](src/canvas.rs) | Shapes, arcs and text |
+| [`src/window.rs`](src/window.rs) | Everything specific to Windows |
+| [`src/net.rs`](src/net.rs) | The version check |
 
-## Desarrollo
+## Development
 
-Solo hace falta Docker.
+All you need is Docker.
 
 ```sh
 docker build -t restat-dev dev
 
-# Pruebas
+# Tests
 dev/cargo.sh test --lib
 
-# El .exe queda en target/x86_64-pc-windows-gnu/release/
+# The .exe ends up in target/x86_64-pc-windows-gnu/release/
 dev/cargo.sh build --release --target x86_64-pc-windows-gnu --bins --examples
 
-# Cada pantalla como imagen, en capturas/
-dev/cargo.sh run --release --example capturas
+# Every screen as an image
+dev/cargo.sh run --release --example capturas -- capturas/en 2 en
 
-# Usar la ventana en Wine: vistas, ingresos, ventana, arranque, vacio o avisos
+# Use the window in Wine: vistas, ingresos, ventana, arranque, vacio, avisos, icono or novedades
 dev/prueba-wine.sh ventana target/recorridos/ventana
 ```
 
-La consulta de Claude usa `get_usage`, que su CLI marca como experimental. Si deja de leer después de una actualización, lo primero que hay que mirar es `parse_claude`, en `src/quota.rs`.
+Claude is read through `get_usage`, which its CLI marks as experimental. If it stops working after an update, the first place to look is `parse_claude`, in `src/quota.rs`.
 
-## Identidad
+## Identity
 
-<img src="docs/identidad.png" alt="Identidad de restat: el logo, los ocho colores con sus códigos y la letra Asap" />
+<img src="docs/en/identidad.png" alt="restat's identity: the logo, the eight colors with their codes and the Asap typeface" />
 
-El logo es una **r** dentro de un medidor de cuota. En la app está vivo: el arco muestra el nivel de tu mejor cuenta, también en el ícono junto al reloj.
+The logo is an **r** inside a quota gauge.
 
-Estos son los colores del tema de base. El color siempre dice algo: del verde al lima hay cuota, en amarillo queda poco y en rojo se agotó. Los demás temas cambian los tonos, pero esos tres estados nunca se confunden. Codex lleva un cuadrado y Claude un círculo, para distinguirlos también por la forma.
+These are the colors of the base theme. Color always means something: from green to lime there's quota, yellow is running low and red is used up. The other themes change the hues, but those three states never get mixed up. Codex gets a square and Claude a circle, so you can tell them apart by shape too.
 
-El tema **Reiterstahl** usa la paleta de [reiterstahl.me](https://reiterstahl.me), con el naranja `#FC6121` de base.
+The **Reiterstahl** theme uses the palette of [reiterstahl.me](https://reiterstahl.me), built on the orange `#FC6121`.
 
-- Logo: [estático](assets/restat-estatico.svg), [animado](assets/restat-animado.svg) e [ícono de Windows](assets/restat.ico)
-- Colores: [`src/themes.rs`](src/themes.rs); una prueba exige contraste suficiente en cada tema
-- Letra: [Asap](https://github.com/Omnibus-Type/Asap), en cuatro pesos y con cifras del mismo ancho, para que los números no bailen al cambiar
+- Logo: [static](assets/restat-estatico.svg), [animated](assets/restat-animado.svg) and [Windows icon](assets/restat.ico)
+- Colors: [`src/themes.rs`](src/themes.rs); a test requires enough contrast in every theme
+- Typeface: [Asap](https://github.com/Omnibus-Type/Asap), in four weights and with figures of equal width, so numbers don't jump around when they change
 
-## Licencia y créditos
+## License and credits
 
-restat se distribuye con licencia [MIT](LICENSE). La letra Asap, con licencia [OFL](assets/letra/OFL.txt). Las bibliotecas que incluye el .exe están en [LICENCIAS-DE-TERCEROS.txt](LICENCIAS-DE-TERCEROS.txt).
+restat is released under the [MIT](LICENSE) license. The Asap typeface, under the [OFL](assets/letra/OFL.txt). The libraries included in the .exe are listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 
-La idea viene de [CodexBar](https://github.com/steipete/CodexBar), de Peter Steinberger. El código y el diseño de restat son propios.
+The idea comes from [CodexBar](https://github.com/steipete/CodexBar), by Peter Steinberger. restat's code and design are its own.
 
-restat no está afiliado a OpenAI ni a Anthropic.
+restat is not affiliated with OpenAI or Anthropic.

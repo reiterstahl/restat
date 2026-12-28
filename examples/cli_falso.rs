@@ -1,4 +1,4 @@
-//! Hace de `codex` o de `claude` en las pruebas, según cómo se llame el ejecutable.
+//! Hace de `codex`, de `claude` o de PowerShell en las pruebas, según cómo se llame el ejecutable.
 //! Habla el mismo protocolo con cuentas inventadas y nunca sale a la red.
 use serde_json::{json, Value};
 use std::io::{stdin, stdout, BufRead, Write};
@@ -18,6 +18,22 @@ fn main() {
     let me = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().to_lowercase();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let home = PathBuf::from(std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap());
+    if me == "pwsh" {
+        // La terminal: deja anotado con qué la abrieron.
+        let vars = ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "OPENAI_API_KEY", "RESTAT_CMD", "RESTAT_CLI", "RESTAT_HELLO"];
+        let vars: Vec<String> = vars.iter().map(|v| format!("{v}={:?}", std::env::var(v).ok())).collect();
+        let text = format!("{}\ncarpeta={}\n{args:?}\n", vars.join("\n"), std::env::current_dir().unwrap().display());
+        std::fs::write(home.join("terminal.txt"), text).unwrap();
+        return;
+    }
+    #[cfg(windows)]
+    if me == "clic_aviso" {
+        // El clic en una notificación, tal como lo informa Windows: Wine no lo transmite.
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let class: Vec<u16> = "restat.ventana\0".encode_utf16().collect();
+        unsafe { PostMessageW(FindWindowW(class.as_ptr(), std::ptr::null()), WM_APP + 2, 1, (WM_USER + 5) as isize) };
+        return;
+    }
     let codex = me.contains("codex");
     let dir = std::env::var(if codex { "CODEX_HOME" } else { "CLAUDE_CONFIG_DIR" })
         .map(PathBuf::from)
@@ -48,9 +64,11 @@ fn run_codex(dir: &Path) {
             "account/rateLimits/read" => {
                 // El archivo `volvio` simula que la cuota se renovó.
                 let work = dir.to_string_lossy().ends_with("trabajo") && !dir.join("volvio").is_file();
-                let (s, w) = if work { (100, 69) } else { (38, 52) };
+                // Y `apurada`, que a este ritmo se corta antes de renovarse.
+                let hurry = dir.join("apurada").is_file();
+                let (s, w) = if work { (100, 69) } else { (if hurry { 85 } else { 38 }, 52) };
                 say(json!({"id":id,"result":{"rateLimits":{"planType":"plus",
-                    "primary":{"usedPercent":s,"windowDurationMins":300,"resetsAt":now()+3900},
+                    "primary":{"usedPercent":s,"windowDurationMins":300,"resetsAt":now()+if hurry { 10_800 } else { 3900 }},
                     "secondary":{"usedPercent":w,"windowDurationMins":10080,"resetsAt":now()+241200}},
                     "rateLimitResetCredits":{"availableCount":2,"credits":null}}}));
             }

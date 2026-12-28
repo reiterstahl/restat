@@ -1,11 +1,14 @@
-//! Dibuja todas las pantallas a PNG con cuentas inventadas: `cargo run --example capturas -- carpeta [escala]`.
+//! Dibuja todas las pantallas a PNG con cuentas inventadas: `cargo run --example capturas -- carpeta [escala] [en]`.
 use restat::app::{Action, App, Clock, Screen};
 use restat::canvas::Fonts;
 use restat::cli::LoginEvent;
+use restat::history::{Log, Week};
+use restat::lang::Lang;
 use restat::profiles::{Account, Settings, View};
-use restat::quota::{Problem, Provider, Reading, Window};
+use restat::quota::{day_number, Extra, Problem, Provider, Reading, Window};
 use restat::themes::{BRAND, THEMES};
 use restat::views::{draw, logo};
+use restat::wink::Wink;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -13,23 +16,28 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let out = PathBuf::from(args.next().unwrap_or("capturas".into()));
     let scale: f32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(2.0);
+    let l = if args.next().as_deref() == Some("en") { Lang::En } else { Lang::Es };
     std::fs::create_dir_all(&out).unwrap();
     let fonts = Fonts::load();
     let c = Clock { now: 1_798_407_600, ms: 10_000 };
     let base = [
-        ("Personal", Provider::Codex, "Codex Plus", 62.0, 134, 48.0, 4020),
-        ("Cliente", Provider::Claude, "Claude Max", 91.0, 262, 12.0, 1335),
-        ("Estudio", Provider::Claude, "Claude Pro", 18.0, 41, 72.0, 7620),
-        ("Trabajo", Provider::Codex, "Codex Pro", 0.0, 65, 31.0, 2880),
-        ("Equipo nuevo", Provider::Claude, "Claude Max", 77.0, 200, 0.0, 900),
-        ("Respaldo", Provider::Codex, "Codex Plus", 100.0, 300, 95.0, 9000),
-        ("Pruebas", Provider::Codex, "Codex Plus", 44.0, 90, 60.0, 5000),
-        ("Lab", Provider::Claude, "Claude Pro", 5.0, 20, 40.0, 6000),
-        ("Otra", Provider::Claude, "Claude Pro", 55.0, 120, 50.0, 6000),
+        (l.t("Personal", "Personal"), Provider::Codex, "Codex Plus", 62.0, 134, 48.0, 4020),
+        (l.t("Cliente", "Client"), Provider::Claude, "Claude Max", 91.0, 262, 12.0, 1335),
+        (l.t("Estudio", "Studio"), Provider::Claude, "Claude Pro", 18.0, 41, 72.0, 7620),
+        (l.t("Trabajo", "Work"), Provider::Codex, "Codex Pro", 0.0, 65, 31.0, 2880),
+        (l.t("Equipo nuevo", "New team"), Provider::Claude, "Claude Max", 77.0, 200, 0.0, 900),
+        (l.t("Respaldo", "Backup"), Provider::Codex, "Codex Plus", 100.0, 300, 95.0, 9000),
+        (l.t("Pruebas", "Testing"), Provider::Codex, "Codex Plus", 44.0, 90, 60.0, 5000),
+        (l.t("Lab", "Lab"), Provider::Claude, "Claude Pro", 5.0, 20, 40.0, 6000),
+        (l.t("Otra", "Other"), Provider::Claude, "Claude Pro", 55.0, 120, 50.0, 6000),
     ];
-    let who = |i: usize| ["ana@ejemplo.com", "ana@cliente.example · Cliente S. A.", "hola@estudio.example", "ana.trabajo@ejemplo.com"][i % 4].to_string();
+    let who = |i: usize| {
+        let es = ["ana@ejemplo.com", "ana@cliente.example · Cliente S. A.", "hola@estudio.example", "ana.trabajo@ejemplo.com"];
+        let en = ["ana@example.com", "ana@client.example · Client Inc.", "hello@studio.example", "ana.work@example.com"];
+        l.t(es, en)[i % 4].to_string()
+    };
     let app = |n: usize| {
-        let (mut s, mut q) = (Settings::default(), HashMap::new());
+        let (mut s, mut q) = (Settings { lang: l, ..Default::default() }, HashMap::new());
         for (i, (name, provider, plan, sf, sm, wf, wm)) in base.iter().take(n).enumerate() {
             let dir = PathBuf::from(format!("/demo/{i}"));
             let w = |f: f64, m: i64, span_min| Some(Window { used: 100.0 - f, resets_at: Some(c.now + m * 60), span_min });
@@ -45,7 +53,7 @@ fn main() {
                 r.resets = Some((2, Some(c.now + 7 * 86_400)));
             }
             if i == 1 {
-                r.extra = Some("US$ 4,20 de US$ 20 en uso extra".into());
+                r.extra_use = Some(Extra::Spent { currency: "USD".into(), used: 4.2, limit: Some(20.0) });
                 r.models = vec![("Opus".into(), 64.0)];
             }
             q.insert(dir.clone(), r);
@@ -53,6 +61,13 @@ fn main() {
         }
         let mut a = App::new(s, q, Path::new("/demo"), c);
         a.has_cli = |_| true;
+        // Seis semanas de Cliente: una a medio leer y la actual.
+        let end = |k: i64| c.now + 1335 * 60 - k * 7 * 86_400;
+        let week = |k: i64, used: f64, gap: i64| Week { resets_at: end(k), used, seen: end(k) - gap };
+        let weeks = vec![week(5, 64.0, 60), week(4, 81.0, 60), week(3, 55.0, 90_000), week(2, 72.0, 60), week(1, 93.0, 60), week(0, 88.0, 80_220)];
+        let spent = [9.0, 17.0, 0.0, 21.0, 24.0, 15.0, 7.0, 4.0, 0.0, 22.0, 19.0, 26.0, 11.0];
+        let days = spent.iter().enumerate().map(|(k, v)| (day_number(c.now) - 12 + k as i32, *v)).filter(|d| d.0 != day_number(c.now) - 5).collect();
+        a.history.0.push(Log { dir: "/demo/1".into(), who: Some(who(1)), weeks, days, ..Default::default() });
         a
     };
     let save = |name: &str, a: &App| {
@@ -79,6 +94,11 @@ fn main() {
         a.screen = Screen::Detail(i);
         save(&format!("detalle-{i}"), &a);
     }
+    for i in [0, 1] {
+        let mut a = app(5);
+        a.screen = Screen::History(i);
+        save(&format!("historial-{i}"), &a);
+    }
     let mut a = app(5);
     a.screen = Screen::Detail(1);
     a.act(Action::StartRename, c);
@@ -98,7 +118,7 @@ fn main() {
     save("vacia", &app(0));
     let mut a = app(2);
     a.act(Action::GoAdd, c);
-    a.paste("Mi cuenta nueva");
+    a.paste(l.t("Mi cuenta nueva", "My new account"));
     save("agregar", &a);
     a.act(Action::Connect, c);
     save("codex-pidiendo", &a);
@@ -118,6 +138,9 @@ fn main() {
     a.screen = Screen::Settings;
     a.settings.opacity = 75;
     save("ajustes", &a);
+    a.settings.updates = true;
+    a.settings.latest = "99.0.0".into();
+    save("ajustes-version-nueva", &a);
     let mut a = app(5);
     a.settings.theme = "claro".into();
     save("claro-diales", &a);
@@ -135,6 +158,16 @@ fn main() {
         save(&format!("tema-{}-ajustes", t.id), &a);
         a.screen = Screen::Detail(1);
         save(&format!("tema-{}-detalle", t.id), &a);
+    }
+    // El gesto del ícono, cuadro por cuadro: se agota, pausa, vuelve y pausa.
+    let t = THEMES[0];
+    let (out_, back) = (Wink::new(false, 400, 0.62), Wink::new(true, 4000, 0.44));
+    for k in 0..175u64 {
+        let ms = k * 40;
+        let look = if ms < 4000 { out_.at(ms, 0.44) } else { back.at(ms, 1.0) };
+        let mut cv = restat::canvas::Canvas::new(&fonts, 128.0, 128.0, 1.0);
+        logo(&mut cv, 0.0, 0.0, 128.0, look.level as f32, &look.skin(&t));
+        cv.pix.save_png(out.join(format!("gesto-{k:03}.png"))).unwrap();
     }
     // El ícono del programa sale del mismo dibujo que la ventana.
     for px in [16u32, 20, 24, 32, 48, 64, 256] {

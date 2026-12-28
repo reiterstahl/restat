@@ -1,6 +1,6 @@
 #!/bin/bash
 # Recorre restat.exe en Wine con CLI falsos. El Windows de prueba vive y muere en el contenedor.
-# Uso: dev/prueba-wine.sh vistas|ingresos|ventana|arranque|vacio|avisos carpeta-de-salida
+# Uso: dev/prueba-wine.sh vistas|ingresos|ventana|arranque|vacio|avisos|icono|novedades carpeta-de-salida
 set -e
 cd "$(dirname "$0")/.."
 OUT=$(realpath -m "${2:?carpeta de salida}"); mkdir -p "$OUT"

@@ -1,12 +1,17 @@
 //! Estado de la ventana. No sabe nada de Windows: recibe acciones y devuelve efectos.
 use crate::cli::{self, LoginEvent};
+use crate::history::History;
+use crate::lang::Lang;
 use crate::profiles::{self, Account, Settings, View};
-use crate::quota::{self, Problem, Provider, Reading};
+use crate::quota::{self, clock, rough, Pace, Problem, Provider, Reading};
+use crate::say;
 use crate::themes::THEMES;
+use crate::wink::{Look, Wink};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub const SWEEP_MS: u64 = 900;
+pub const RELEASES: &str = "https://github.com/reiterstahl/restat/releases/latest";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Clock {
@@ -25,6 +30,9 @@ pub enum Toggle {
     OnTop(bool),
     Startup(bool),
     Notify(bool),
+    Warn(bool),
+    Updates(bool),
+    Lang(Lang),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +59,11 @@ pub enum Action {
     Opacity,
     Field,
     Install(Provider),
+    /// Abre una terminal que ya usa esa cuenta.
+    Terminal(usize),
+    History(usize),
+    /// Abre la página de la versión nueva.
+    Download,
     /// Esconde la ventana; restat sigue junto al reloj.
     Close,
 }
@@ -66,7 +79,12 @@ pub enum Effect {
     Notify {
         title: String,
         text: String,
+        /// Qué abre el clic en la notificación; si no hay nada, muestra la ventana.
+        url: Option<&'static str>,
     },
+    /// Abre una terminal para la cuenta, con una línea que dice cuál es.
+    Terminal(Account, String),
+    CheckUpdate,
     Startup(bool),
     /// Cambió algo que la ventana debe aplicar: tamaño, siempre encima, opacidad.
     Window,
@@ -93,6 +111,7 @@ pub enum Key {
 pub enum Screen {
     Main,
     Detail(usize),
+    History(usize),
     Pick,
     Login,
     Settings,
@@ -275,6 +294,8 @@ pub struct App {
     pub hover_window: bool,
     /// Si el CLI está instalado; se reemplaza en las pruebas.
     pub has_cli: fn(Provider) -> bool,
+    pub history: History,
+    wink: Option<Wink>,
     last_panel: View,
     sweep: bool,
     home: PathBuf,
@@ -299,9 +320,15 @@ impl App {
             focus: None,
             hover_window: false,
             has_cli: |p| cli::find(p).is_some(),
+            history: History::default(),
+            wink: None,
             sweep: false,
             home: home.to_path_buf(),
         }
+    }
+
+    pub fn lang(&self) -> Lang {
+        self.settings.lang
     }
 
     /// Filas a la vista, con su índice real.
@@ -315,8 +342,12 @@ impl App {
 
     /// La cuenta que conviene usar ahora: la que tiene más margen en su ventana más apretada.
     pub fn best(&self, now: i64) -> Option<(usize, f64)> {
+        self.best_but(None, now)
+    }
+
+    fn best_but(&self, skip: Option<usize>, now: i64) -> Option<(usize, f64)> {
         let mut best: Option<(usize, f64)> = None;
-        for (i, r) in self.visible() {
+        for (i, r) in self.visible().filter(|(i, _)| Some(*i) != skip) {
             let Some(free) = r.shown().map(|r| r.usable(now)).filter(|f| *f > 0.0) else { continue };
             if best.is_none_or(|b| free > b.1) {
                 best = Some((i, free));
@@ -329,6 +360,21 @@ impl App {
     pub fn next_back(&self, now: i64) -> Option<(usize, f64)> {
         let all = self.visible().filter_map(|(i, r)| Some((i, r.shown()?.back_in(now)?)));
         all.min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Nivel de 0 a 1 que muestra el ícono: el de la mejor cuenta.
+    pub fn icon_level(&self, now: i64) -> f64 {
+        let best = self.best(now).and_then(|b| self.rows[b.0].shown());
+        best.and_then(|q| q.session.as_ref().or(q.week.as_ref())).map_or(0.0, |w| w.at(now).free / 100.0)
+    }
+
+    pub fn icon(&self, c: Clock) -> Look {
+        let level = self.icon_level(c.now);
+        self.wink.map_or(Look { level, ..Look::default() }, |w| w.at(c.ms, level))
+    }
+
+    pub fn winking(&self, ms: u64) -> bool {
+        self.wink.is_some_and(|w| w.running(ms))
     }
 
     pub fn busy(&self) -> bool {
@@ -391,21 +437,30 @@ impl App {
 
     pub fn on_read(&mut self, dir: &Path, result: Result<Reading, Problem>, c: Clock) -> Vec<Effect> {
         let (sweep, animate) = (self.sweep, self.animate);
-        let notify = self.settings.notify;
+        let (notify, l) = (self.settings.notify, self.lang());
+        let level = self.icon_level(c.now);
         let mut fx = vec![Effect::Save];
-        let Some(r) = self.rows.iter_mut().find(|r| r.account.dir == dir) else { return vec![] };
+        let Some(i) = self.rows.iter().position(|r| r.account.dir == dir) else { return vec![] };
+        let r = &mut self.rows[i];
         let first = r.reading.is_none();
+        let mut wink = None;
         r.busy = false;
         match result {
             Ok(mut reading) => {
                 // Si esta vez no informó el correo, vale el último.
                 reading.who = reading.who.or_else(|| r.reading.as_mut()?.who.take());
+                reading.warned = r.reading.as_ref().map_or([0; 2], |q| q.warned);
+                self.history.add(dir, &reading, c.now);
                 let out = reading.is_out(c.now);
                 if r.was_out && !out && notify && !r.account.hidden {
                     fx.push(Effect::Notify {
-                        title: format!("{} volvió a tener cuota", r.account.name),
-                        text: format!("Tenés {:.0} % libre.", reading.usable(c.now)),
+                        title: say!(l, "{} volvió a tener cuota", "{} has quota again", r.account.name),
+                        text: say!(l, "Tenés {:.0} % libre.", "{:.0}% is free.", reading.usable(c.now)),
+                        url: None,
                     });
+                }
+                if r.was_out != out && !first && !r.account.hidden {
+                    wink = Some(Wink::new(!out, c.ms, level));
                 }
                 r.was_out = out;
                 r.reading = Some(reading);
@@ -414,6 +469,94 @@ impl App {
             Err(p) => r.problem = Some(p),
         }
         r.slide(sweep || first, animate, c);
+        // Si coinciden varias, alcanza con un gesto.
+        if animate && !self.winking(c.ms) {
+            self.wink = wink;
+        }
+        if self.settings.warn {
+            fx.extend(self.warnings(i, c.now));
+        }
+        fx
+    }
+
+    /// Avisa, una vez por renovación, que a este ritmo la cuota se corta antes de renovarse.
+    fn warnings(&mut self, i: usize, now: i64) -> Vec<Effect> {
+        let l = self.lang();
+        let r = &self.rows[i];
+        let Some(q) = r.shown().filter(|q| !r.account.hidden && r.problem.is_none() && !q.is_out(now)) else { return vec![] };
+        let mut warned = q.warned;
+        let mut fx = vec![];
+        for (k, w) in [&q.session, &q.week].into_iter().enumerate() {
+            let Some((w, reset)) = w.as_ref().and_then(|w| Some((w, w.resets_at?))) else { continue };
+            let n = w.at(now);
+            let (Pace::CutsIn(cut), Some(left)) = (n.pace, n.left) else { continue };
+            // Minutos de anticipación, y cuánto antes de la renovación tiene que cortarse para que importe.
+            // TODO(calibrar): elegidos a mano; ajustarlos con el uso real.
+            let (soon, gap) = if k == 0 { (30.0, 10.0) } else { (720.0, 60.0) };
+            // Con poco gastado el ritmo todavía salta mucho.
+            if cut > soon || left - cut < gap || w.used < 50.0 || (warned[k] - reset).abs() < 1800 {
+                continue;
+            }
+            warned[k] = reset;
+            let free = n.free.max(1.0);
+            let rest = match k {
+                0 => say!(l, "Le queda {free:.0} % de la sesión.", "{free:.0}% of the session is left."),
+                _ => say!(l, "Le queda {free:.0} % de la semana.", "{free:.0}% of the week is left."),
+            };
+            let then = match self.best_but(Some(i), now).filter(|b| b.1 > q.usable(now)) {
+                Some((o, f)) => {
+                    let other = &self.rows[o].account.name;
+                    say!(l, "Podés seguir con {other}, que tiene {f:.0} % libre.", "You can switch to {other}, with {f:.0}% free.")
+                }
+                None => {
+                    let at = clock(reset, now, l);
+                    say!(l, "Se renueva: {at}.", "It renews: {at}.")
+                }
+            };
+            let (name, cut) = (&r.account.name, rough(cut));
+            fx.push(Effect::Notify { title: say!(l, "{name} se corta en {cut}", "{name} runs out in {cut}"), text: format!("{rest} {then}"), url: None });
+        }
+        if let Some(q) = &mut self.rows[i].reading {
+            q.warned = warned;
+        }
+        fx
+    }
+
+    /// Una vez por día, si está encendido.
+    pub fn update_due(&self, now: i64) -> bool {
+        self.settings.updates && !(0..86_400).contains(&(now - self.settings.checked_at))
+    }
+
+    pub fn check_update(&mut self, now: i64) -> Vec<Effect> {
+        self.settings.checked_at = now;
+        vec![Effect::CheckUpdate, Effect::Save]
+    }
+
+    /// La versión publicada, si es más nueva que esta.
+    pub fn newer(&self) -> Option<&str> {
+        let v = self.settings.latest.as_str();
+        (self.settings.updates && version(v)? > version(env!("CARGO_PKG_VERSION"))?).then_some(v)
+    }
+
+    /// `tag` es la etiqueta del último release; `None` si no se pudo preguntar.
+    pub fn on_latest(&mut self, tag: Option<&str>, now: i64) -> Vec<Effect> {
+        let Some((a, b, c)) = tag.and_then(version) else {
+            // Sin respuesta: se vuelve a probar en una hora.
+            self.settings.checked_at = now - 86_400 + 3_600;
+            return vec![Effect::Save];
+        };
+        self.settings.latest = format!("{a}.{b}.{c}");
+        let l = self.lang();
+        let mut fx = vec![];
+        if let Some(v) = self.newer().filter(|v| *v != self.settings.told_version).map(String::from) {
+            fx.push(Effect::Notify {
+                title: say!(l, "Salió restat {v}", "restat {v} is out"),
+                text: l.t("Tocá acá para ver qué trae y descargarla.", "Click here to see what's new and download it.").into(),
+                url: Some(RELEASES),
+            });
+            self.settings.told_version = v;
+        }
+        fx.push(Effect::Save);
         fx
     }
 
@@ -480,6 +623,7 @@ impl App {
     }
 
     pub fn act(&mut self, a: Action, c: Clock) -> Vec<Effect> {
+        let l = self.lang();
         match a {
             Action::Show(v) => {
                 if v != View::Strip {
@@ -494,6 +638,12 @@ impl App {
             Action::Open(i) => {
                 self.screen = Screen::Detail(i);
                 self.renaming = false;
+                vec![]
+            }
+            Action::Back if matches!(self.screen, Screen::History(_)) => {
+                if let Screen::History(i) = self.screen {
+                    self.screen = Screen::Detail(i);
+                }
                 vec![]
             }
             Action::Back => {
@@ -622,6 +772,12 @@ impl App {
                     Toggle::Large(v) => s.large = v,
                     Toggle::OnTop(v) => s.on_top = v,
                     Toggle::Notify(v) => s.notify = v,
+                    Toggle::Warn(v) => s.warn = v,
+                    Toggle::Lang(v) => s.lang = v,
+                    Toggle::Updates(v) => {
+                        s.updates = v;
+                        return if v { self.check_update(c.now) } else { vec![Effect::Save] };
+                    }
                     Toggle::Startup(v) => {
                         self.startup = v;
                         return vec![Effect::Startup(v)];
@@ -635,13 +791,36 @@ impl App {
                 // Windows suele guardar los íconos nuevos bajo la flechita: se avisa una vez.
                 if !std::mem::replace(&mut self.settings.told_tray, true) {
                     fx.push(Effect::Notify {
-                        title: "restat sigue abierto".into(),
-                        text: "Está junto al reloj: clic para volver, clic derecho para salir.".into(),
+                        title: l.t("restat sigue abierto", "restat is still running").into(),
+                        text: l
+                            .t(
+                                "Está junto al reloj: clic para volver, clic derecho para salir.",
+                                "It's next to the clock: click to bring it back, right-click to quit.",
+                            )
+                            .into(),
+                        url: None,
                     });
                     fx.push(Effect::Save);
                 }
                 fx
             }
+            Action::History(i) => {
+                self.screen = Screen::History(i);
+                vec![]
+            }
+            Action::Terminal(i) => {
+                let a = self.rows[i].account.clone();
+                let cmd = cli::name(a.provider);
+                let hello = say!(
+                    l,
+                    "restat: esta terminal usa la cuenta {0}. Escribí {1} para empezar.",
+                    "restat: this terminal uses the {0} account. Type {1} to start.",
+                    a.name,
+                    cmd
+                );
+                vec![Effect::Terminal(a, hello)]
+            }
+            Action::Download => vec![Effect::OpenUrl(RELEASES.into())],
             Action::Install(p) => vec![Effect::OpenUrl(
                 match p {
                     Provider::Codex => "https://learn.chatgpt.com/docs/codex/cli",
@@ -714,6 +893,13 @@ impl App {
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
         self.hits.iter().rposition(|h| x >= h.x && y >= h.y && x < h.x + h.w && y < h.y + h.h)
     }
+}
+
+/// «v0.3.0» o «0.3.0». Cualquier otra forma se descarta.
+fn version(s: &str) -> Option<(u32, u32, u32)> {
+    let mut n = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
+    let v = (n.next()??, n.next()??, n.next()??);
+    n.next().is_none().then_some(v)
 }
 
 impl LoginState {
@@ -850,6 +1036,76 @@ mod tests {
             fx.iter().filter(|e| matches!(e, Effect::Notify { .. })).count()
         };
         assert_eq!((notices(0), notices(0), notices(1)), (1, 0, 0), "una sola vez, y solo la que estaba agotada");
+    }
+
+    fn notices(fx: &[Effect]) -> Vec<&str> {
+        fx.iter().filter_map(|e| if let Effect::Notify { title, .. } = e { Some(title.as_str()) } else { None }).collect()
+    }
+
+    #[test]
+    fn warns_once_per_renewal_before_running_out() {
+        let mut a = app(&[(80.0, 60.0), (44.0, 90.0)]);
+        a.settings.lang = Lang::En;
+        let dir = a.rows[0].account.dir.clone();
+        // A las dos horas de sesión, 85 % usado: quedan 21 minutos a este ritmo.
+        let read = |used: f64, left: i64| {
+            let w = |used, m: i64, span_min| Some(Window { used, resets_at: Some(C.now + m * 60), span_min });
+            Ok(Reading { session: w(used, left, 300), week: w(40.0, 4000, 10_080), read_at: C.now, ..Default::default() })
+        };
+        let fx = a.on_read(&dir, read(85.0, 180), C);
+        assert_eq!(notices(&fx), ["c0 runs out in 21 min"]);
+        assert!(matches!(&fx[1], Effect::Notify { text, .. } if text == "15% of the session is left. You can switch to c1, with 44% free."));
+        assert!(notices(&a.on_read(&dir, read(88.0, 180), C)).is_empty(), "una vez por renovación");
+        assert_eq!(notices(&a.on_read(&dir, read(85.0, 181 + 300), C)).len(), 0, "sesión recién empezada");
+        assert_eq!(notices(&a.on_read(&dir, read(96.0, 12), C)).len(), 0, "se renueva casi al mismo tiempo");
+        a.rows[0].reading.as_mut().unwrap().warned = [0; 2];
+        a.settings.warn = false;
+        assert!(notices(&a.on_read(&dir, read(85.0, 180), C)).is_empty());
+    }
+
+    #[test]
+    fn the_icon_winks_when_an_account_runs_out_or_comes_back() {
+        let mut a = app(&[(62.0, 80.0), (44.0, 90.0)]);
+        let dir = a.rows[0].account.dir.clone();
+        let read = |free: f64| Ok(Reading { session: Some(Window { used: 100.0 - free, resets_at: Some(C.now + 3600), span_min: 300 }), ..Default::default() });
+        a.on_read(&dir, read(50.0), C);
+        assert!(!a.winking(C.ms));
+        a.on_read(&dir, read(0.0), C);
+        assert!(a.winking(C.ms) && a.icon(C).level == 0.5);
+        let later = Clock { ms: 5000, ..C };
+        assert_eq!((a.winking(5000), a.icon(later).level), (false, 0.44));
+        a.on_read(&dir, read(100.0), later);
+        assert!(a.icon(Clock { ms: 6350, ..C }).shine > 0.9);
+        a.animate = false;
+        a.on_read(&dir, read(0.0), Clock { ms: 9000, ..C });
+        assert!(!a.winking(9000), "con las animaciones de Windows apagadas no se mueve");
+    }
+
+    #[test]
+    fn updates_are_off_until_asked_and_told_once() {
+        let mut a = app(&[]);
+        assert!(!a.update_due(C.now));
+        assert_eq!(a.act(Action::Set(Toggle::Updates(true)), C), vec![Effect::CheckUpdate, Effect::Save]);
+        assert!(!a.update_due(C.now + 80_000) && a.update_due(C.now + 90_000));
+        a.on_latest(None, C.now);
+        assert!(!a.update_due(C.now) && a.update_due(C.now + 3_700));
+        assert_eq!(notices(&a.on_latest(Some("v99.1.0"), C.now)), ["Salió restat 99.1.0"]);
+        assert!(notices(&a.on_latest(Some("v99.1.0"), C.now)).is_empty());
+        assert_eq!(a.newer(), Some("99.1.0"));
+        for old in ["v0.0.1", concat!("v", env!("CARGO_PKG_VERSION"))] {
+            assert!(notices(&a.on_latest(Some(old), C.now)).is_empty() && a.newer().is_none());
+        }
+        assert_eq!(["", "1.2", "1.2.3.4", "1.2.x", "v1.10.0"].map(version), [None, None, None, None, Some((1, 10, 0))]);
+    }
+
+    #[test]
+    fn history_goes_back_to_the_detail() {
+        let mut a = app(&[(50.0, 50.0)]);
+        a.act(Action::Open(0), C);
+        a.act(Action::History(0), C);
+        a.key(Key::Esc, C);
+        assert_eq!(a.screen, Screen::Detail(0));
+        assert!(matches!(&a.act(Action::Terminal(0), C)[..], [Effect::Terminal(x, s)] if x.name == "c0" && s.contains("codex")));
     }
 
     #[test]

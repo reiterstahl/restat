@@ -1,6 +1,6 @@
 //! Conversación con los CLI oficiales por entrada y salida, sin terminal.
 //!
-//! restat no lee credenciales ni se conecta a internet: le pregunta a `codex` y a `claude`,
+//! restat no lee credenciales ni pide la cuota por internet: le pregunta a `codex` y a `claude`,
 //! que ya administran sus propios ingresos.
 use crate::profiles::{env_var, home, Account};
 use crate::quota::{parse_claude, parse_codex, who_claude, Problem, Provider, Reading};
@@ -15,12 +15,17 @@ use std::time::{Duration, Instant};
 const READ_TIMEOUT: Duration = Duration::from_secs(45);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// Busca el CLI en el PATH y en las carpetas donde lo dejan sus instaladores.
-pub fn find(p: Provider) -> Option<PathBuf> {
-    let name = match p {
+/// Cómo se llama el CLI en una terminal.
+pub fn name(p: Provider) -> &'static str {
+    match p {
         Provider::Codex => "codex",
         Provider::Claude => "claude",
-    };
+    }
+}
+
+/// Busca el CLI en el PATH y en las carpetas donde lo dejan sus instaladores.
+pub fn find(p: Provider) -> Option<PathBuf> {
+    let name = name(p);
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
     dirs.push(home().join(".local").join("bin"));
     if cfg!(windows) {
@@ -40,6 +45,17 @@ pub fn find(p: Provider) -> Option<PathBuf> {
 fn command(a: &Account) -> Result<Command, Problem> {
     let mut c = Command::new(find(a.provider).ok_or(Problem::MissingCli)?);
     c.current_dir(std::env::temp_dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    choose(&mut c, a);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    Ok(c)
+}
+
+/// Deja el entorno listo para que el CLI use esa cuenta.
+fn choose(c: &mut Command, a: &Account) {
     if !a.primary {
         c.env(env_var(a.provider), &a.dir);
     }
@@ -47,12 +63,31 @@ fn command(a: &Account) -> Result<Command, Problem> {
     for v in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CLAUDECODE"] {
         c.env_remove(v);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+}
+
+/// Siempre el mismo texto: los datos viajan en el entorno, así ningún nombre de cuenta se interpreta.
+/// El alias esquiva el `.ps1` de npm, que PowerShell bloquea en un Windows sin configurar.
+pub const TERMINAL: &str = "if ($env:RESTAT_CLI) { Set-Alias $env:RESTAT_CMD $env:RESTAT_CLI }; Write-Host $env:RESTAT_HELLO";
+
+/// Abre una terminal que ya usa esa cuenta, en la carpeta del usuario.
+#[cfg(windows)]
+pub fn terminal(a: &Account, hello: &str) {
+    use std::os::windows::process::CommandExt;
+    // PowerShell 7 si está; si no, el que trae Windows.
+    for shell in ["pwsh.exe", "powershell.exe"] {
+        let mut c = Command::new(shell);
+        c.args(["-NoLogo", "-NoExit", "-Command", TERMINAL]).current_dir(home());
+        choose(&mut c, a);
+        c.env("RESTAT_HELLO", hello).env("RESTAT_CMD", name(a.provider));
+        match find(a.provider) {
+            Some(f) => c.env("RESTAT_CLI", f),
+            None => c.env_remove("RESTAT_CLI"),
+        };
+        c.creation_flags(0x0000_0010); // CREATE_NEW_CONSOLE
+        if c.spawn().is_ok() {
+            return;
+        }
     }
-    Ok(c)
 }
 
 /// Proceso hijo que muere, con todos sus descendientes, cuando se suelta.

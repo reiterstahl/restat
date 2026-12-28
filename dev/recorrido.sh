@@ -1,5 +1,7 @@
 #!/bin/bash
 # Dentro del contenedor: prepara un Windows de mentira y usa la ventana con mouse y teclado.
+# Con `vacio`, un Windows en español; los demás, en inglés.
+[ $1 = vacio ] && export LANG=es_CR.UTF-8 || export LANG=C.UTF-8
 export HOME=/tmp/h WINEPREFIX=/tmp/h/wine WINEDEBUG=-all DISPLAY=:9 USER=ana
 mkdir -p $HOME
 Xvfb :9 -screen 0 1100x700x24 >/dev/null 2>&1 & sleep 1
@@ -9,10 +11,10 @@ R=/src/target/x86_64-pc-windows-gnu/release
 H=$(ls -d $WINEPREFIX/drive_c/users/* | grep -v Public | head -1)
 rm -rf $H/.codex* $H/.claude* $H/AppData/Local/restat $WINEPREFIX/drive_c/cli
 C=$WINEPREFIX/drive_c/cli; mkdir -p $C/npm $H/.codex $H/.codex-trabajo $H/.claude
-cp $R/examples/cli_falso.exe $C/codex.exe; cp $R/examples/cli_falso.exe $C/npm/claude.exe
+cp $R/examples/cli_falso.exe $C/codex.exe; cp $R/examples/cli_falso.exe $C/npm/claude.exe; cp $R/examples/cli_falso.exe $C/pwsh.exe
 printf '@"%%~dp0npm\\claude.exe" %%*\r\n' > $C/claude.cmd
 touch $H/.codex/auth.json $H/.codex-trabajo/auth.json $H/.claude/.credentials.json
-export WINEPATH='C:\cli'
+export WINEPATH='C:\cli' OPENAI_API_KEY=no-debe-llegar
 [ $1 = vacio ] && rm -rf $C $H/.codex* $H/.claude*
 xsetroot -solid '#C9D6D8' 2>/dev/null
 wine $R/restat.exe > /out/salida.txt 2>&1 &

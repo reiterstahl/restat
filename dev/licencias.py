@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Junta las licencias de las bibliotecas que van dentro del .exe en LICENCIAS-DE-TERCEROS.txt."""
+"""Junta las licencias de las bibliotecas que van dentro del .exe en THIRD-PARTY-LICENSES.txt."""
 import glob, os, re, subprocess
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 args = ["tree", "--target", "x86_64-pc-windows-gnu", "-e", "normal,no-proc-macro", "--prefix", "none", "-f", "{p}|{l}|{r}"]
 tree = subprocess.run(["dev/cargo.sh", *args], capture_output=True, text=True, check=True).stdout
 crates = sorted({l.replace(" (*)", "") for l in tree.splitlines() if l and not l.startswith("restat ")})
-out = ["restat.exe incluye estas bibliotecas de Rust y la letra Asap. Cada una conserva su licencia.\n"]
+out = ["restat.exe includes these Rust libraries and the Asap typeface. Each one keeps its own license.\nrestat.exe incluye estas bibliotecas de Rust y la letra Asap. Cada una conserva su licencia.\n"]
 texts = {}
 for c in crates:
     name, licence, repo = c.split("|")
@@ -24,6 +24,6 @@ for c in crates:
 for text, who in texts.values():
     out.append("\n" + "=" * 80 + "\n" + ", ".join(who) + "\n\n" + text)
 ofl = open("assets/letra/OFL.txt", encoding="utf-8").read().strip()
-out.append("\n" + "=" * 80 + "\nAsap (letra)\n\n" + ofl)
-open("LICENCIAS-DE-TERCEROS.txt", "w", encoding="utf-8").write("\n".join(out) + "\n")
+out.append("\n" + "=" * 80 + "\nAsap (typeface)\n\n" + ofl)
+open("THIRD-PARTY-LICENSES.txt", "w", encoding="utf-8").write("\n".join(out) + "\n")
 print(len(crates), "bibliotecas")

@@ -1,4 +1,6 @@
 //! Modelo de cuota, ritmo de consumo y formatos de tiempo.
+use crate::lang::Lang;
+use crate::say;
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,6 +33,35 @@ pub struct Window {
     pub span_min: i64,
 }
 
+/// Uso por fuera del plan. Se guarda sin redactar, para mostrarlo en cualquiera de los dos idiomas.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Extra {
+    Unlimited,
+    Credits(f64),
+    Spent { currency: String, used: f64, limit: Option<f64> },
+}
+
+impl Extra {
+    pub fn text(&self, l: Lang) -> String {
+        let n = |v: f64| amount(v, l);
+        match self {
+            Extra::Unlimited => l.t("Créditos sin límite", "Unlimited credits").into(),
+            Extra::Credits(c) => say!(l, "{} créditos extra", "{} extra credits", n(*c)),
+            Extra::Spent { currency, used, limit } => {
+                let cur = match (currency.as_str(), l) {
+                    ("USD", Lang::Es) => "US$ ".to_string(),
+                    ("USD", Lang::En) => "US$".to_string(),
+                    (c, _) => format!("{c} "),
+                };
+                match limit {
+                    Some(m) => say!(l, "{cur}{} de {cur}{} en uso extra", "{cur}{} of {cur}{} extra usage", n(*used), n(*m)),
+                    None => say!(l, "{cur}{} en uso extra", "{cur}{} extra usage", n(*used)),
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
     pub session: Option<Window>,
@@ -43,7 +74,11 @@ pub struct Reading {
     pub who: Option<String>,
     /// Resets guardados y vencimiento del más próximo.
     pub resets: Option<(i64, Option<i64>)>,
-    pub extra: Option<String>,
+    #[serde(default)]
+    pub extra_use: Option<Extra>,
+    /// Renovación de la sesión y de la semana por las que ya se avisó que se cortaban.
+    #[serde(default)]
+    pub warned: [i64; 2],
     pub read_at: i64,
 }
 
@@ -151,12 +186,12 @@ fn capital(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
-/// Cantidad con coma decimal: 4,20.
-fn amount(n: f64) -> String {
+/// Cantidad con dos decimales, o ninguno: 4,20 en español y 4.20 en inglés.
+fn amount(n: f64, l: Lang) -> String {
     if n.fract().abs() < 0.005 {
         format!("{n:.0}")
     } else {
-        format!("{n:.2}").replace('.', ",")
+        format!("{n:.2}").replace('.', l.t(",", "."))
     }
 }
 
@@ -189,16 +224,12 @@ pub fn parse_claude(r: &Value, now: i64) -> Result<Reading, Problem> {
         }
     }
     let x = &limits["extra_usage"];
-    let extra = (x["is_enabled"] == true).then(|| {
+    let extra_use = (x["is_enabled"] == true).then(|| {
         let unit = 10f64.powi(x["decimal_places"].as_i64().unwrap_or(2) as i32);
-        let cur = match x["currency"].as_str() {
-            None | Some("USD") => "US$",
-            Some(c) => c,
-        };
-        let used = amount(number(&x["used_credits"]).unwrap_or(0.0) / unit);
-        match number(&x["monthly_limit"]) {
-            Some(l) => format!("{cur} {used} de {cur} {} en uso extra", amount(l / unit)),
-            None => format!("{cur} {used} en uso extra"),
+        Extra::Spent {
+            currency: x["currency"].as_str().unwrap_or("USD").into(),
+            used: number(&x["used_credits"]).unwrap_or(0.0) / unit,
+            limit: number(&x["monthly_limit"]).map(|l| l / unit),
         }
     });
     let ember = &limits["cedar_ember"];
@@ -216,10 +247,9 @@ pub fn parse_claude(r: &Value, now: i64) -> Result<Reading, Problem> {
         (count, next)
     });
     let plan = r["subscription_type"].as_str().map(|p| format!("Claude {}", capital(p)));
-    Ok(Reading { session, week, models, plan, who: None, resets: resets.filter(|r| r.0 > 0), extra, read_at: now })
+    Ok(Reading { session, week, models, plan, who: None, resets: resets.filter(|r| r.0 > 0), extra_use, warned: [0; 2], read_at: now })
 }
 
-/// Respuesta de `account/rateLimits/read` de Codex.
 /// Quién es, según `claude auth status`. El mismo correo puede tener cuenta propia y de equipo.
 pub fn who_claude(v: &Value) -> Option<String> {
     let mail = v["email"].as_str().filter(|m| !m.is_empty())?;
@@ -230,6 +260,7 @@ pub fn who_claude(v: &Value) -> Option<String> {
     }
 }
 
+/// Respuesta de `account/rateLimits/read` de Codex.
 pub fn parse_codex(r: &Value, now: i64) -> Result<Reading, Problem> {
     let limits = &r["rateLimits"];
     let (mut session, mut week) = (None, None);
@@ -249,11 +280,7 @@ pub fn parse_codex(r: &Value, now: i64) -> Result<Reading, Problem> {
         return Err(Problem::Unreachable);
     }
     let c = &limits["credits"];
-    let extra = if c["unlimited"] == true {
-        Some("Créditos sin límite".to_string())
-    } else {
-        number(&c["balance"]).filter(|b| *b > 0.0).map(|b| format!("{} créditos extra", amount(b)))
-    };
+    let extra_use = if c["unlimited"] == true { Some(Extra::Unlimited) } else { number(&c["balance"]).filter(|b| *b > 0.0).map(Extra::Credits) };
     let rc = &r["rateLimitResetCredits"];
     let resets = rc["availableCount"].as_i64().filter(|n| *n > 0).map(|n| {
         let next = rc["credits"].as_array().into_iter().flatten();
@@ -261,7 +288,7 @@ pub fn parse_codex(r: &Value, now: i64) -> Result<Reading, Problem> {
         (n, next.filter_map(|c| c["expiresAt"].as_i64()).filter(|e| *e > now).min())
     });
     let plan = limits["planType"].as_str().filter(|p| *p != "unknown").map(|p| format!("Codex {}", capital(p)));
-    Ok(Reading { session, week, models: vec![], plan, who: None, resets, extra, read_at: now })
+    Ok(Reading { session, week, models: vec![], plan, who: None, resets, extra_use, warned: [0; 2], read_at: now })
 }
 
 // ---------------------------------------------------------------- formatos
@@ -306,36 +333,61 @@ pub fn tiny(minutes: f64) -> String {
     }
 }
 
-const DAYS: [&str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
-const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const DAYS: [[&str; 7]; 2] = [["lun", "mar", "mié", "jue", "vie", "sáb", "dom"], ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]];
+const MONTHS: [[&str; 12]; 2] = [
+    ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+];
+
+fn weekday(t: &chrono::DateTime<Local>, l: Lang) -> &'static str {
+    DAYS[l as usize][t.weekday().num_days_from_monday() as usize]
+}
+
+fn half(pm: bool, l: Lang) -> &'static str {
+    match pm {
+        true => l.t("p. m.", "PM"),
+        false => l.t("a. m.", "AM"),
+    }
+}
+
+/// Días corridos en hora local, para agrupar por día.
+pub fn day_number(ts: i64) -> i32 {
+    local(ts).num_days_from_ce()
+}
+
+/// Día del mes de un `day_number`.
+pub fn day_of_month(n: i32) -> u32 {
+    chrono::NaiveDate::from_num_days_from_ce_opt(n).map_or(0, |d| d.day())
+}
 
 fn local(ts: i64) -> chrono::DateTime<Local> {
     Local.timestamp_opt(ts, 0).single().unwrap_or_else(Local::now)
 }
 
-/// «5:54 p. m.»; con el día adelante si no es hoy.
-pub fn clock(ts: i64, now: i64) -> String {
+/// «5:54 p. m.», «5:54 PM»; con el día adelante si no es hoy.
+pub fn clock(ts: i64, now: i64, l: Lang) -> String {
     let (t, n) = (local(ts), local(now));
     let (pm, h) = t.hour12();
-    let hour = format!("{h}:{:02} {}", t.minute(), if pm { "p. m." } else { "a. m." });
+    let hour = format!("{h}:{:02} {}", t.minute(), half(pm, l));
     if t.date_naive() == n.date_naive() {
         hour
     } else {
-        format!("{} {}, {hour}", DAYS[t.weekday().num_days_from_monday() as usize], t.day())
+        format!("{} {}, {hour}", weekday(&t, l), t.day())
     }
 }
 
-/// «3 ene».
-pub fn day(ts: i64) -> String {
+/// «3 ene», «Jan 3».
+pub fn day(ts: i64, l: Lang) -> String {
     let t = local(ts);
-    format!("{} {}", t.day(), MONTHS[t.month0() as usize])
+    let m = MONTHS[l as usize][t.month0() as usize];
+    say!(l, "{1} {0}", "{0} {1}", m, t.day())
 }
 
 /// Marcas del eje del Horizonte: posición de 0 a 1 y texto.
-pub fn ticks(now: i64, span_min: i64) -> Vec<(f32, String)> {
+pub fn ticks(now: i64, span_min: i64, l: Lang) -> Vec<(f32, String)> {
     let n = local(now);
     let week = span_min > 1440;
-    let mut out = vec![(0.0, if week { "hoy" } else { "ahora" }.to_string())];
+    let mut out = vec![(0.0, if week { l.t("hoy", "today") } else { l.t("ahora", "now") }.to_string())];
     let (step, gap) = if week { (86_400, 0.24) } else { (3_600, 0.27) };
     let into = if week { n.num_seconds_from_midnight() as i64 } else { (n.minute() * 60 + n.second()) as i64 };
     let (mut ts, end) = (now - into + step, now + span_min * 60);
@@ -344,11 +396,7 @@ pub fn ticks(now: i64, span_min: i64) -> Vec<(f32, String)> {
         let x = (ts - now) as f32 / (span_min * 60) as f32;
         if x - last >= gap && x <= 0.86 {
             let t = local(ts + 60);
-            let text = if week {
-                DAYS[t.weekday().num_days_from_monday() as usize].to_string()
-            } else {
-                format!("{} {}", t.hour12().1, if t.hour12().0 { "p. m." } else { "a. m." })
-            };
+            let text = if week { weekday(&t, l).to_string() } else { format!("{} {}", t.hour12().1, half(t.hour12().0, l)) };
             out.push((x, text));
             last = x;
         }
@@ -413,7 +461,9 @@ mod tests {
         assert_eq!(r.session.unwrap().used, 7.6);
         assert_eq!(r.week.unwrap().resets_at, Some(1_798_826_400));
         assert_eq!(r.plan.as_deref(), Some("Claude Pro"));
-        assert_eq!(r.extra.as_deref(), Some("US$ 4,20 de US$ 20 en uso extra"));
+        let extra = r.extra_use.unwrap();
+        assert_eq!(extra.text(Lang::Es), "US$ 4,20 de US$ 20 en uso extra");
+        assert_eq!(extra.text(Lang::En), "US$4.20 of US$20 extra usage");
         assert_eq!(r.resets.unwrap().0, 2);
     }
 
@@ -435,10 +485,18 @@ mod tests {
         let r = parse_codex(&v, T).unwrap();
         assert_eq!(r.usable(T), 48.0);
         assert_eq!(r.resets, Some((2, Some(T + 900))));
-        assert_eq!(r.extra.as_deref(), Some("12,50 créditos extra"));
+        assert_eq!(r.extra_use.unwrap().text(Lang::Es), "12,50 créditos extra");
         let weekly = json!({"rateLimits":{"primary":{"usedPercent":5,"windowDurationMins":10080,"resetsAt":T+9}}});
         let r = parse_codex(&weekly, T).unwrap();
         assert!(r.session.is_none() && r.week.is_some());
+    }
+
+    #[test]
+    fn dates_in_both_languages() {
+        let s = |l| (clock(T, T, l), clock(T, T - 200_000, l), day(T, l));
+        let (es, en) = (s(Lang::Es), s(Lang::En));
+        assert!(es.0.ends_with(" m.") && (en.0.ends_with(" AM") || en.0.ends_with(" PM")), "{es:?} {en:?}");
+        assert!(es.1.contains(", ") && en.1.contains(", ") && es.2.ends_with(" dic") && en.2.starts_with("Dec "));
     }
 
     #[test]

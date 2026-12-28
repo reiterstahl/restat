@@ -10,7 +10,7 @@ clic 342 32; echo "desplegada (sube para no salirse):"; geo
 eval $(xdotool search --name '^restat$' getwindowgeometry --shell | grep -E '^[XY]=')
 clic 314 17; import -window root /out/02-ajustes.png
 eval $(xdotool search --name '^restat$' getwindowgeometry --shell | grep -E '^[XY]=')
-clic 150 129; clic 315 202; echo "ajustes en grande:"; geo; import -window root /out/03-ajustes-tocados.png
+clic 150 129; clic 315 234; echo "ajustes en grande:"; geo; import -window root /out/03-ajustes-tocados.png
 echo "segunda instancia:"; timeout 10 wine $R/restat.exe; echo "salio $?"; procesos
 eval $(xdotool search --name '^restat$' getwindowgeometry --shell | grep -E '^[XY]=')
 xdotool key Escape; sleep .5

@@ -1,6 +1,7 @@
 //! Perfiles de los CLI y preferencias de restat.
 //!
 //! De los perfiles solo se mira si existe el archivo de credenciales; nunca se abre.
+use crate::lang::Lang;
 use crate::quota::{Provider, Reading};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -40,6 +41,15 @@ pub struct Settings {
     pub large: bool,
     pub on_top: bool,
     pub notify: bool,
+    /// Avisar antes de que se corte una cuota.
+    pub warn: bool,
+    /// Preguntarle a GitHub si hay una versión nueva.
+    pub updates: bool,
+    pub checked_at: i64,
+    /// Última versión publicada que se conoce, y la última que ya se avisó.
+    pub latest: String,
+    pub told_version: String,
+    pub lang: Lang,
     pub week_range: bool,
     pub opacity: u8,
     pub pos: Option<(i32, i32)>,
@@ -58,6 +68,13 @@ impl Default for Settings {
             large: false,
             on_top: true,
             notify: true,
+            warn: true,
+            updates: false,
+            checked_at: 0,
+            latest: String::new(),
+            told_version: String::new(),
+            // Así quedan los ajustes de antes de la 0.3.0, cuando solo había español.
+            lang: Lang::Es,
             week_range: false,
             opacity: 100,
             pos: None,
@@ -76,12 +93,12 @@ pub fn data_dir() -> PathBuf {
     base.unwrap_or_else(|| home().join(".local/share")).join("restat")
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 /// Escribe a un costado y renombra, para no dejar nunca un archivo a medias.
-fn write_json<T: Serialize>(path: &Path, value: &T) {
+pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) {
     let Ok(text) = serde_json::to_vec_pretty(value) else { return };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -93,8 +110,9 @@ fn write_json<T: Serialize>(path: &Path, value: &T) {
 }
 
 impl Settings {
-    pub fn load(dir: &Path) -> Settings {
-        let mut s: Settings = read_json(&dir.join("ajustes.json")).unwrap_or_default();
+    /// `system` es el idioma de Windows: vale hasta que haya ajustes guardados.
+    pub fn load(dir: &Path, system: Lang) -> Settings {
+        let mut s: Settings = read_json(&dir.join("ajustes.json")).unwrap_or(Settings { lang: system, ..Settings::default() });
         s.opacity = s.opacity.clamp(40, 100);
         if std::mem::take(&mut s.light) {
             s.theme = "claro".into();
@@ -222,9 +240,9 @@ mod tests {
 
         let s = Settings { accounts: a, opacity: 70, ..Default::default() };
         s.save(&home);
-        assert_eq!(Settings::load(&home), s);
+        assert_eq!(Settings::load(&home, Lang::En), s);
         std::fs::write(home.join("ajustes.json"), "{roto").unwrap();
-        assert_eq!(Settings::load(&home), Settings::default());
+        assert_eq!(Settings::load(&home, Lang::En), Settings { lang: Lang::En, ..Default::default() });
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -234,12 +252,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let old = r#"{"accounts":[{"provider":"codex","dir":"/a","name":"Mía"}],"view":"list","light":true,"opacity":75}"#;
         std::fs::write(dir.join("ajustes.json"), old).unwrap();
-        let s = Settings::load(&dir);
+        let s = Settings::load(&dir, Lang::En);
+        assert_eq!((s.lang, s.updates), (Lang::Es, false), "quien ya la usaba en español la sigue viendo en español");
         assert_eq!((s.theme.as_str(), s.accounts[0].name.as_str(), s.view, s.opacity), ("claro", "Mía", View::List, 75));
         s.save(&dir);
-        assert_eq!(Settings::load(&dir), s);
+        assert_eq!(Settings::load(&dir, Lang::En), s);
         // Una lectura guardada por la 0.1.0 no trae el correo.
-        let q = r#"[["/a",{"session":null,"week":null,"plan":null,"resets":null,"extra":null,"read_at":5}]]"#;
+        let q = r#"[["/a",{"session":null,"week":null,"plan":null,"resets":null,"extra":"US$ 4 en uso extra","read_at":5}]]"#;
         std::fs::write(dir.join("lecturas.json"), q).unwrap();
         assert_eq!(load_readings(&dir)[Path::new("/a")].read_at, 5);
         std::fs::remove_dir_all(&dir).unwrap();

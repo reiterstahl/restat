@@ -5,7 +5,8 @@ use crate::canvas::{hex, Rgba};
 pub struct Theme {
     /// Lo que se guarda en los ajustes: no cambiarlo.
     pub id: &'static str,
-    pub name: &'static str,
+    /// En español y en inglés.
+    pub name: [&'static str; 2],
     pub light: bool,
     pub bg: Rgba,
     pub raised: Rgba,
@@ -32,6 +33,8 @@ pub struct Skin {
     pub track: Rgba,
     pub level: [Rgba; 3],
     pub letter: Rgba,
+    /// Para el gesto de «agotada»: claro, porque la placa es oscura.
+    pub out: Rgba,
 }
 
 /// El logo oficial, el del ícono del programa.
@@ -41,6 +44,7 @@ pub const BRAND: Skin = Skin {
     track: hex(0x39555C),
     level: [hex(0x23D3BC), hex(0x78F2CC), hex(0xDAFF9C)],
     letter: hex(0xEFFAF7),
+    out: hex(0xFF9482),
 };
 
 impl Theme {
@@ -54,7 +58,7 @@ impl Theme {
             return BRAND;
         }
         if !self.light {
-            return Skin { tile: [self.bg, self.hover, self.raised], edge: self.edge, track: self.track, level: self.level, letter: self.text };
+            return Skin { tile: [self.bg, self.hover, self.raised], edge: self.edge, track: self.track, level: self.level, letter: self.text, out: self.out };
         }
         let pale = |c: Rgba| c.mix(self.bg, 0.45);
         Skin {
@@ -63,6 +67,7 @@ impl Theme {
             track: self.text.mix(self.bg, 0.3),
             level: self.level.map(pale),
             letter: self.bg,
+            out: pale(self.out),
         }
     }
 }
@@ -70,7 +75,7 @@ impl Theme {
 pub const THEMES: [Theme; 12] = [
     Theme {
         id: "restat",
-        name: "restat",
+        name: ["restat", "restat"],
         light: false,
         bg: hex(0x0F1F2A),
         raised: hex(0x1C343F),
@@ -90,7 +95,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "reiterstahl",
-        name: "Reiterstahl",
+        name: ["Reiterstahl", "Reiterstahl"],
         light: false,
         bg: hex(0x0C0B0F),
         raised: hex(0x26222C),
@@ -110,7 +115,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "medianoche",
-        name: "Medianoche",
+        name: ["Medianoche", "Midnight"],
         light: false,
         bg: hex(0x0E1428),
         raised: hex(0x1D2747),
@@ -130,7 +135,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "violeta",
-        name: "Violeta",
+        name: ["Violeta", "Violet"],
         light: false,
         bg: hex(0x17112A),
         raised: hex(0x2A2148),
@@ -150,7 +155,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "cereza",
-        name: "Cereza",
+        name: ["Cereza", "Cherry"],
         light: false,
         bg: hex(0x24101A),
         raised: hex(0x3F1F2E),
@@ -170,7 +175,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "bosque",
-        name: "Bosque",
+        name: ["Bosque", "Forest"],
         light: false,
         bg: hex(0x10201A),
         raised: hex(0x1F362C),
@@ -190,7 +195,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "grafito",
-        name: "Grafito",
+        name: ["Grafito", "Graphite"],
         light: false,
         bg: hex(0x1B1C1F),
         raised: hex(0x303237),
@@ -210,7 +215,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "negro",
-        name: "Negro",
+        name: ["Negro", "Black"],
         light: false,
         bg: hex(0x000000),
         raised: hex(0x1C2022),
@@ -230,7 +235,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "claro",
-        name: "Claro",
+        name: ["Claro", "Light"],
         light: true,
         bg: hex(0xF5FAF8),
         raised: hex(0xE0ECE8),
@@ -250,7 +255,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "papel",
-        name: "Papel",
+        name: ["Papel", "Paper"],
         light: true,
         bg: hex(0xFAF5EA),
         raised: hex(0xEDE4D0),
@@ -270,7 +275,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "cielo",
-        name: "Cielo",
+        name: ["Cielo", "Sky"],
         light: true,
         bg: hex(0xF2F7FE),
         raised: hex(0xDDE8F8),
@@ -290,7 +295,7 @@ pub const THEMES: [Theme; 12] = [
     },
     Theme {
         id: "rosa",
-        name: "Rosa",
+        name: ["Rosa", "Pink"],
         light: true,
         bg: hex(0xFFF4F7),
         raised: hex(0xF8DFE7),
@@ -333,7 +338,7 @@ mod tests {
     #[test]
     fn every_theme_is_readable_and_unique() {
         for (i, t) in THEMES.iter().enumerate() {
-            assert!(THEMES[..i].iter().all(|o| o.id != t.id && o.name != t.name));
+            assert!(THEMES[..i].iter().all(|o| o.id != t.id && o.name[0] != t.name[0] && o.name[1] != t.name[1]));
             let pairs = [
                 ("texto", t.text, t.raised, 7.0),
                 ("secundario", t.muted, t.bg, 4.5),
@@ -350,8 +355,12 @@ mod tests {
             ];
             for (what, a, b, min) in pairs {
                 let c = contrast(a, b);
-                assert!(c >= min, "{}: {what} tiene contraste {c:.2}, hace falta {min}", t.name);
+                assert!(c >= min, "{}: {what} tiene contraste {c:.2}, hace falta {min}", t.id);
             }
+        }
+        for t in &THEMES {
+            let s = t.skin();
+            assert!(contrast(s.out, s.tile[0]) >= 3.0 && contrast(s.out, s.track) >= 1.5, "{}: el latido del ícono no se nota", t.id);
         }
         assert_eq!(Theme::find("no existe").id, "restat");
     }

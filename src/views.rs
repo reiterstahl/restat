@@ -1,8 +1,11 @@
 //! Dibujo de las vistas. El ancho es fijo; cada vista decide su alto.
 use crate::app::{Action, App, Clock, Hit, LoginState, Row, Screen, Toggle};
 use crate::canvas::{Align::*, Canvas, Fonts, Ink, Rgba, Weight::*};
+use crate::history::Log;
+use crate::lang::Lang;
 use crate::profiles::View;
-use crate::quota::{self, clock, day, duration, rough, tiny, Now, Pace, Problem, Provider};
+use crate::quota::{self, clock, day, day_number, day_of_month, duration, rough, tiny, Now, Pace, Problem, Provider};
+use crate::say;
 use crate::themes::{Skin, Theme, THEMES};
 
 pub const WIDTH: f32 = 356.0;
@@ -33,13 +36,14 @@ struct Ui<'a, 'f> {
     c: Canvas<'f>,
     app: &'a App,
     t: Theme,
+    l: Lang,
     at: Clock,
     hits: Vec<Hit>,
 }
 
 /// Dibuja la ventana y devuelve el lienzo con sus zonas activas.
 pub fn draw<'f>(app: &App, fonts: &'f Fonts, scale: f32, at: Clock) -> (Canvas<'f>, Vec<Hit>) {
-    let ui = |c| Ui { c, app, t: *Theme::find(&app.settings.theme), at, hits: vec![] };
+    let ui = |c| Ui { c, app, t: *Theme::find(&app.settings.theme), l: app.lang(), at, hits: vec![] };
     // Primera pasada: solo mide el alto.
     let h = ui(Canvas::measuring(fonts)).body();
     let mut u = ui(Canvas::new(fonts, WIDTH, h, scale));
@@ -69,6 +73,7 @@ impl Ui<'_, '_> {
                 self.foot(y)
             }
             Screen::Detail(i) => self.detail(i),
+            Screen::History(i) => self.history(i),
             Screen::Pick => self.pick(),
             Screen::Login => match self.app.login.clone() {
                 Some(l) => self.login(&l),
@@ -113,6 +118,14 @@ impl Ui<'_, '_> {
         }
     }
 
+    /// Botón secundario.
+    fn soft_button(&mut self, x: f32, y: f32, w: f32, h: f32, text: &str, action: Action) {
+        let t = self.t;
+        let over = self.hit(x, y, w, h, action, "");
+        self.c.rect(x, y, w, h, 9.0, if over { t.line } else { t.raised });
+        self.c.text(x + w / 2.0, y + h / 2.0 + 4.5, text, 13.0, Semi, t.text, Center);
+    }
+
     fn link(&mut self, right: f32, base: f32, text: &str, action: Action, tip: &str) {
         let t = self.t;
         let w = self.c.width(text, 11.5, Semi);
@@ -134,7 +147,7 @@ impl Ui<'_, '_> {
 
     /// Siempre en la misma esquina, en todas las pantallas.
     fn close_button(&mut self) {
-        self.icon_button(327.0, 24.0, Action::Close, "Cerrar: sigue junto al reloj", false, "cerrar");
+        self.icon_button(327.0, 24.0, Action::Close, self.l.t("Cerrar: sigue junto al reloj", "Close: stays next to the clock"), false, "cerrar");
     }
 
     /// Íconos de 16 × 16.
@@ -154,6 +167,7 @@ impl Ui<'_, '_> {
             ],
             "cerrar" => &[&[(4.0, 4.0), (12.0, 12.0)], &[(12.0, 4.0), (4.0, 12.0)]],
             "volver" => &[&[(9.5, 4.0), (5.5, 8.0), (9.5, 12.0)]],
+            "terminal" => &[&[(3.0, 4.5), (6.5, 8.0), (3.0, 11.5)], &[(8.5, 11.5), (13.0, 11.5)]],
             "bajar" => &[&[(4.5, 6.5), (8.0, 10.0), (11.5, 6.5)]],
             "lapiz" => &[&[(3.0, 13.0), (3.6, 10.2), (10.8, 3.0), (13.0, 5.2), (5.8, 12.4), (3.0, 13.0)], &[(9.2, 4.6), (11.4, 6.8)]],
             "ocultar" => &[
@@ -253,7 +267,7 @@ impl Ui<'_, '_> {
         let below = match (in_gap, n.left) {
             (Some(w), _) => w.to_string(),
             (None, Some(l)) => duration(l),
-            (None, None) => "libre".into(),
+            (None, None) => self.l.t("libre", "full").into(),
         };
         let c = if n.free <= 0.0 && in_gap.is_none() { t.out } else { t.muted };
         self.c.text(cx, y + 79.0 * k, &below, if in_gap.is_some() { 11.0 } else { 11.5 }, Medium, c, Center);
@@ -261,43 +275,54 @@ impl Ui<'_, '_> {
 
     fn tip(&self, r: &Row) -> String {
         match (r.problem, r.shown()) {
-            (Some(p), _) => problem_text(p, r.account.provider),
+            (Some(p), _) => problem_text(p, r.account.provider, self.l),
             (_, Some(q)) => q.who.clone().or(q.plan.clone()).unwrap_or_else(|| r.account.provider.label().into()),
-            _ => "Leyendo…".into(),
+            _ => self.l.t("Leyendo…", "Reading…").into(),
         }
     }
 
     // ------------------------------------------------------------ cabeza y pie
 
     fn main_head(&mut self) {
-        let t = self.t;
-        self.hit(5.0, 4.0, 28.0, 26.0, Action::Refresh, "Actualizar ahora");
+        let (t, l) = (self.t, self.l);
+        self.hit(5.0, 4.0, 28.0, 26.0, Action::Refresh, l.t("Actualizar ahora", "Refresh now"));
         let level = self.logo_level();
         logo(&mut self.c, 7.0, 5.0, 24.0, level, &self.t.skin());
         let view = self.app.settings.view;
-        let tabs =
-            [(View::Strip, "cinta", "Cinta"), (View::Dials, "diales", "Diales"), (View::List, "lista", "Lista"), (View::Horizon, "horizonte", "Horizonte")];
+        let tabs = [
+            (View::Strip, "cinta", l.t("Cinta", "Strip")),
+            (View::Dials, "diales", l.t("Diales", "Dials")),
+            (View::List, "lista", l.t("Lista", "List")),
+            (View::Horizon, "horizonte", l.t("Horizonte", "Horizon")),
+        ];
         for (i, (v, icon, tip)) in tabs.into_iter().enumerate() {
             self.icon_button(165.0 + 26.0 * i as f32, 25.0, Action::Show(v), tip, v == view, icon);
         }
         self.c.rect(272.0, 9.0, 1.0, 16.0, 0.0, t.line);
-        self.icon_button(277.0, 24.0, Action::GoAdd, "Agregar cuenta", false, "mas");
-        self.icon_button(302.0, 24.0, Action::GoSettings, "Ajustes", false, "ajustes");
+        self.icon_button(277.0, 24.0, Action::GoAdd, l.t("Agregar cuenta", "Add account"), false, "mas");
+        self.icon_button(302.0, 24.0, Action::GoSettings, l.t("Ajustes", "Settings"), false, "ajustes");
         self.close_button();
-        let max = 165.0 - 39.0 - 6.0;
-        let say = |u: &mut Self, lead: &str, name: &str| {
-            let x = u.c.text(39.0, 21.5, lead, 13.0, Regular, t.muted, Left);
-            let name = u.c.fit(name, 13.0, Semi, max - (x - 39.0));
-            u.c.text(x, 21.5, &name, 13.0, Semi, t.text, Left);
+        let best = self.app.best(self.at.now).map(|b| b.0);
+        let (lead, name) = match (best, self.app.next_back(self.at.now)) {
+            (Some(i), _) => (l.t("Usá ", "Use "), self.app.rows[i].account.name.clone()),
+            (None, Some((_, m))) => (l.t("Volvés en ", "Back in "), duration(m)),
+            _ => ("", "restat".into()),
         };
-        if let Some((i, _)) = self.app.best(self.at.now) {
-            let name = self.app.rows[i].account.name.clone();
-            say(self, "Usá ", &name);
-        } else if let Some((_, m)) = self.app.next_back(self.at.now) {
-            say(self, "Volvés en ", &duration(m));
-        } else {
-            say(self, "", "restat");
+        // Con una cuenta para recomendar, el texto es un botón que abre su terminal.
+        let room = 165.0 - 39.0 - if best.is_some() { 26.0 } else { 6.0 };
+        let lw = self.c.width(lead, 13.0, Regular);
+        let short = self.c.fit(&name, 13.0, Semi, room - lw);
+        let end = 39.0 + lw + self.c.width(&short, 13.0, Semi);
+        if let Some(i) = best {
+            let over =
+                self.hit(35.0, 5.0, end - 35.0 + 22.0, 24.0, Action::Terminal(i), say!(l, "Abrir una terminal con {name}", "Open a terminal with {name}"));
+            if over {
+                self.c.rect(35.0, 5.0, end - 35.0 + 22.0, 24.0, 7.0, t.hover);
+            }
+            self.icon("terminal", end + 3.0, 9.0, if over { t.text } else { t.muted });
         }
+        let x = self.c.text(39.0, 21.5, lead, 13.0, Regular, t.muted, Left);
+        self.c.text(x, 21.5, &short, 13.0, Semi, t.text, Left);
         self.c.hline(0.0, HEAD - 1.0, WIDTH, t.line);
     }
 
@@ -314,7 +339,7 @@ impl Ui<'_, '_> {
 
     fn sub_head(&mut self, title: &str, note: &str, right: f32) {
         let t = self.t;
-        self.icon_button(7.0, 24.0, Action::Back, "Volver", true, "volver");
+        self.icon_button(7.0, 24.0, Action::Back, self.l.t("Volver", "Back"), true, "volver");
         self.close_button();
         let title = self.c.fit(title, 13.0, Semi, right - 39.0);
         let x = self.c.text(39.0, 21.5, &title, 13.0, Semi, t.text, Left);
@@ -326,26 +351,30 @@ impl Ui<'_, '_> {
     fn foot(&mut self, y: f32) -> f32 {
         let (t, now) = (self.t, self.at.now);
         self.c.hline(0.0, y, WIDTH, t.line);
+        let l = self.l;
         let right = if let Some((i, m)) = self.app.next_back(now) {
-            format!("{} vuelve en {}", self.app.rows[i].account.name, duration(m))
+            say!(l, "{} vuelve en {}", "{} is back in {}", self.app.rows[i].account.name, duration(m))
         } else {
             let bad = self.app.visible().filter(|(_, r)| r.needs_login()).count();
             match bad {
-                0 if self.app.visible().all(|(_, r)| r.shown().is_some()) => "Todas con cuota".into(),
+                0 if self.app.visible().all(|(_, r)| r.shown().is_some()) => l.t("Todas con cuota", "All have quota").into(),
                 0 => String::new(),
-                1 => "Una cuenta sin ingreso".into(),
-                n => format!("{n} cuentas sin ingreso"),
+                1 => l.t("Una cuenta sin ingreso", "1 account signed out").into(),
+                n => say!(l, "{n} cuentas sin ingreso", "{n} accounts signed out"),
             }
         };
         let tip = self.app.hover.and_then(|i| self.app.hits.get(i)).map(|h| h.tip.clone()).filter(|t| !t.is_empty());
         let oldest = self.app.visible().filter_map(|(_, r)| r.shown()).map(|r| r.read_at).min();
-        let ago = |s: i64| if s < 60 { "ahora".to_string() } else { format!("hace {}", duration((s / 60) as f64)) };
+        let ago = |s: i64| match s {
+            ..60 => l.t("ahora", "just now").to_string(),
+            _ => say!(l, "hace {}", "{} ago", duration((s / 60) as f64)),
+        };
         let offline = self.app.visible().any(|(_, r)| r.problem == Some(Problem::Unreachable));
         let left = match (tip, oldest) {
             (Some(t), _) => t,
-            _ if self.app.busy() => "Leyendo…".into(),
-            (_, Some(o)) if offline => format!("Sin respuesta, leído {}", ago(now - o)),
-            (_, Some(o)) => format!("Leído {}", ago(now - o)),
+            _ if self.app.busy() => l.t("Leyendo…", "Reading…").into(),
+            (_, Some(o)) if offline => say!(l, "Sin respuesta, leído {}", "No response, read {}", ago(now - o)),
+            (_, Some(o)) => say!(l, "Leído {}", "Read {}", ago(now - o)),
             _ => String::new(),
         };
         let left = self.c.fit(&left, 11.5, Regular, WIDTH - 30.0);
@@ -383,7 +412,7 @@ impl Ui<'_, '_> {
             self.arc(cx, cy, 9.3, 2.9, main.map(|m| m.0), main.map_or(0.0, |m| m.1), blocked);
             self.arc(cx, cy, 5.0, 2.1, side.map(|m| m.0), side.map_or(0.0, |m| m.1), false);
             let (text, tone) = match (r.shown(), if blocked { side } else { main }) {
-                _ if r.needs_login() => ("Entrar".to_string(), t.accent),
+                _ if r.needs_login() => (self.l.t("Entrar", "Sign in").to_string(), t.accent),
                 (Some(q), Some((n, _))) if n.free <= 0.0 => (q.back_in(now).map_or("0".into(), tiny), t.out),
                 (_, Some((n, _))) => (self.num(n.free), self.tone(n)),
                 _ => (if r.busy { "…" } else { "?" }.to_string(), t.muted),
@@ -406,7 +435,7 @@ impl Ui<'_, '_> {
     }
 
     fn dials(&mut self) -> f32 {
-        let t = self.t;
+        let (t, l) = (self.t, self.l);
         let all: Vec<_> = self.app.visible().collect();
         let n = all.len();
         let cols = match n {
@@ -431,10 +460,12 @@ impl Ui<'_, '_> {
             self.mark(r.account.provider, cx - w / 2.0, y + size + 11.0, 7.0);
             self.c.text(cx - w / 2.0 + 12.0, y + size + 15.0, &name, 12.5, Semi, t.text, Left);
             let (note, c) = match self.pair(r) {
-                _ if r.needs_login() => (if cols == 5 { "Entrar" } else { "Volver a entrar" }.to_string(), t.accent),
-                [_, Some((n, _))] => (format!("Semana {} %", self.num(n.free)), if n.free <= 20.0 { self.tone(n) } else { t.muted }),
-                [Some(_), None] => (if r.shown().is_some_and(|q| q.session.is_some()) { "Sesión" } else { "Semana" }.into(), t.muted),
-                _ => (r.problem.map_or("Leyendo…".into(), |p| short_problem(p).to_string()), t.muted),
+                _ if r.needs_login() => (if cols == 5 { l.t("Entrar", "Sign in") } else { l.t("Volver a entrar", "Sign in again") }.to_string(), t.accent),
+                [_, Some((n, _))] => (say!(l, "Semana {} %", "Week {}%", self.num(n.free)), if n.free <= 20.0 { self.tone(n) } else { t.muted }),
+                [Some(_), None] => {
+                    (if r.shown().is_some_and(|q| q.session.is_some()) { l.t("Sesión", "Session") } else { l.t("Semana", "Week") }.into(), t.muted)
+                }
+                _ => (r.problem.map_or(l.t("Leyendo…", "Reading…"), |p| short_problem(p, l)).to_string(), t.muted),
             };
             let note = self.c.fit(&note, 11.0, Regular, cw - 2.0);
             self.c.text(cx, y + size + 28.5, &note, 11.0, Regular, c, Center);
@@ -450,15 +481,16 @@ impl Ui<'_, '_> {
 
     /// Lo que va en el lugar de los números cuando no hay lectura.
     fn row_problem(&mut self, i: usize, r: &Row, x: f32, y: f32) {
-        let t = self.t;
+        let (t, l) = (self.t, self.l);
         if r.needs_login() {
-            self.c.text(x, y + 4.0, "Se venció el ingreso", 12.0, Regular, t.muted, Left);
-            let w = self.c.width("Volver a entrar", 12.5, Semi) + 22.0;
+            self.c.text(x, y + 4.0, l.t("Se venció el ingreso", "Signed out"), 12.0, Regular, t.muted, Left);
+            let again = l.t("Volver a entrar", "Sign in again");
+            let w = self.c.width(again, 12.5, Semi) + 22.0;
             let over = self.hit(WIDTH - 10.0 - w, y - 13.0, w, 26.0, Action::Relogin(i), "");
             self.c.rect(WIDTH - 10.0 - w, y - 13.0, w, 26.0, 8.0, if over { t.accent.alpha(0.88) } else { t.accent });
-            self.c.text(WIDTH - 10.0 - w / 2.0, y + 4.0, "Volver a entrar", 12.5, Semi, t.on_accent, Center);
+            self.c.text(WIDTH - 10.0 - w / 2.0, y + 4.0, again, 12.5, Semi, t.on_accent, Center);
         } else {
-            let s = r.problem.map_or("Leyendo…".into(), |p| problem_text(p, r.account.provider));
+            let s = r.problem.map_or(l.t("Leyendo…", "Reading…").into(), |p| problem_text(p, r.account.provider, l));
             let s = self.c.fit(&s, 12.0, Regular, WIDTH - 10.0 - x);
             self.c.text(x, y + 4.0, &s, 12.0, Regular, t.muted, Left);
         }
@@ -468,8 +500,8 @@ impl Ui<'_, '_> {
         let t = self.t;
         let (x1, w) = (106.0, 113.0);
         let x2 = x1 + w + 14.0;
-        self.c.text(x1, HEAD + 16.0, "Sesión", 11.0, Regular, t.muted, Left);
-        self.c.text(x2, HEAD + 16.0, "Semana", 11.0, Regular, t.muted, Left);
+        self.c.text(x1, HEAD + 16.0, self.l.t("Sesión", "Session"), 11.0, Regular, t.muted, Left);
+        self.c.text(x2, HEAD + 16.0, self.l.t("Semana", "Week"), 11.0, Regular, t.muted, Left);
         let mut y = HEAD + 21.0;
         let all: Vec<_> = self.app.visible().collect();
         for (i, r) in all {
@@ -486,7 +518,7 @@ impl Ui<'_, '_> {
                         match win {
                             Some(win) => self.bar(x, y, w, win.at(self.at.now), level),
                             None => {
-                                self.c.text(x, y + 21.0, "Sin límite", 11.5, Regular, t.muted, Left);
+                                self.c.text(x, y + 21.0, self.l.t("Sin límite", "No limit"), 11.5, Regular, t.muted, Left);
                             }
                         }
                     }
@@ -501,9 +533,9 @@ impl Ui<'_, '_> {
         let (t, tone) = (self.t, self.tone(n));
         let num = self.num(n.free);
         let e = self.c.text(x, y + 15.0, &num, 13.5, Bold, tone, Left);
-        self.c.text(e + 2.5, y + 15.0, "%", 11.0, Medium, tone, Left);
+        self.c.text(e + self.l.t(2.5, 1.0), y + 15.0, "%", 11.0, Medium, tone, Left);
         let c = if n.free <= 0.0 { t.out } else { t.muted };
-        self.c.text(x + w, y + 15.0, &n.left.map_or("libre".into(), duration), 11.0, Regular, c, Right);
+        self.c.text(x + w, y + 15.0, &n.left.map_or(self.l.t("libre", "full").into(), duration), 11.0, Regular, c, Right);
         self.c.rect(x, y + 21.0, w, 5.0, 2.5, t.track);
         let f = (self.pct(level).clamp(0.0, 100.0) / 100.0) as f32 * w;
         if f > 0.5 {
@@ -545,12 +577,12 @@ impl Ui<'_, '_> {
 
     /// La cuota que queda, bajando a tu ritmo, hasta que se renueva.
     fn horizon(&mut self) -> f32 {
-        let (t, now) = (self.t, self.at.now);
+        let (t, l, now) = (self.t, self.l, self.at.now);
         let week = self.app.settings.week_range;
         let span = if week { quota::WEEK_MIN } else { quota::SESSION_MIN };
         self.choice(10.0, HEAD + 5.0, 40.0, &[("5 h", Action::WeekRange(false), !week), ("7 d", Action::WeekRange(true), week)]);
         let (x0, w) = (122.0, WIDTH - 10.0 - 122.0);
-        for (x, s) in quota::ticks(now, span) {
+        for (x, s) in quota::ticks(now, span, l) {
             self.c.text(x0 + w * x, HEAD + 22.0, &s, 11.0, Regular, t.muted, Left);
         }
         let mut y = HEAD + 34.0;
@@ -568,7 +600,7 @@ impl Ui<'_, '_> {
                 }
                 Some(None) => {
                     self.row_name(r, y + 21.0, 90.0);
-                    self.c.text(x0, y + 21.0, "Sin límite en este plazo", 11.5, Regular, t.muted, Left);
+                    self.c.text(x0, y + 21.0, l.t("Sin límite en este plazo", "No limit for this range"), 11.5, Regular, t.muted, Left);
                 }
                 Some(Some(q)) => {
                     let n = q.at(now);
@@ -577,14 +609,15 @@ impl Ui<'_, '_> {
                     let blocked = r.shown().and_then(|q| q.week.as_ref()).map(|w| w.at(now)).filter(|w| !week && w.free <= 0.0);
                     let n = blocked.unwrap_or(n);
                     let (note, c) = match (n.pace, n.left) {
-                        (Pace::Out, Some(l)) => {
-                            let s = clock(now + (l * 60.0) as i64, now);
-                            (if s.contains(',') { format!("vuelve en {}", duration(l)) } else { format!("vuelve {s}") }, t.out)
+                        (Pace::Out, Some(m)) => {
+                            let s = clock(now + (m * 60.0) as i64, now, l);
+                            let s = if s.contains(',') { say!(l, "vuelve en {}", "back in {}", duration(m)) } else { say!(l, "vuelve {s}", "back at {s}") };
+                            (s, t.out)
                         }
-                        (Pace::Out, None) => ("agotada".into(), t.out),
-                        (Pace::CutsIn(m), _) => (format!("corta en {}", rough(m)), t.low),
-                        (Pace::Enough, _) => ("te alcanza".into(), t.muted),
-                        (Pace::Unknown, _) => ("sin empezar".into(), t.muted),
+                        (Pace::Out, None) => (l.t("agotada", "used up").into(), t.out),
+                        (Pace::CutsIn(m), _) => (say!(l, "corta en {}", "out in {}", rough(m)), t.low),
+                        (Pace::Enough, _) => (l.t("te alcanza", "will last").into(), t.muted),
+                        (Pace::Unknown, _) => (l.t("sin empezar", "not started").into(), t.muted),
                     };
                     let note = self.c.fit(&note, 11.0, Regular, 97.0);
                     self.c.text(23.0, y + 27.0, &note, 11.0, Regular, c, Left);
@@ -623,73 +656,73 @@ impl Ui<'_, '_> {
     // ------------------------------------------------------------ detalle
 
     fn detail(&mut self, i: usize) -> f32 {
-        let (t, now) = (self.t, self.at.now);
+        let (t, l, now) = (self.t, self.l, self.at.now);
         let r = &self.app.rows[i].clone();
         let plan = r.reading.as_ref().and_then(|q| q.plan.clone()).unwrap_or_else(|| r.account.provider.label().into());
         if self.app.renaming {
             self.icon_button(7.0, 24.0, Action::Back, "", true, "volver");
-            self.field(39.0, 4.0, 236.0, 26.0, "Nombre");
-            self.button(283.0, 4.0, 66.0, 26.0, "Listo", Action::FinishRename, true);
+            self.field(39.0, 4.0, 236.0, 26.0, l.t("Nombre", "Name"));
+            self.button(283.0, 4.0, 66.0, 26.0, l.t("Listo", "Done"), Action::FinishRename, true);
             self.c.hline(0.0, HEAD - 1.0, WIDTH, t.line);
         } else {
             self.sub_head(&r.account.name, &plan, 270.0);
-            self.icon_button(277.0, 24.0, Action::StartRename, "Cambiar nombre", false, "lapiz");
-            self.icon_button(302.0, 24.0, Action::Hide, "Ocultar esta cuenta", false, "ocultar");
+            self.icon_button(277.0, 24.0, Action::StartRename, l.t("Cambiar nombre", "Rename"), false, "lapiz");
+            self.icon_button(302.0, 24.0, Action::Hide, l.t("Ocultar esta cuenta", "Hide this account"), false, "ocultar");
         }
-        let word = if self.app.settings.show_used { "usado" } else { "libre" };
+        let word = if self.app.settings.show_used { l.t("usado", "used") } else { l.t("libre", "left") };
         self.dial(r, 10.0, HEAD + 9.0, 96.0, Some(word));
         let Some(q) = r.shown() else {
             self.c.text(122.0, HEAD + 60.0, &self.tip(r), 12.0, Regular, t.muted, Left);
             return self.facts(i, r.who(), &[]);
         };
-        let lines: Vec<_> = [("Sesión", &q.session), ("Semana", &q.week)].into_iter().filter_map(|(l, w)| Some((l, w.as_ref()?))).collect();
+        let lines: Vec<_> = [(true, &q.session), (false, &q.week)].into_iter().filter_map(|(s, w)| Some((s, w.as_ref()?))).collect();
         let mut y = HEAD + 57.0 - 21.0 * lines.len() as f32;
-        for (label, win) in lines {
+        for (is_session, win) in lines {
             let n = win.at(now);
-            let x = self.c.text(120.0, y + 14.0, label, 13.0, Regular, t.muted, Left);
+            let x = self.c.text(120.0, y + 14.0, if is_session { l.t("Sesión", "Session") } else { l.t("Semana", "Week") }, 13.0, Regular, t.muted, Left);
             let tone = self.tone(n);
-            self.c.text(x + 4.0, y + 14.0, &format!("{} %", self.num(n.free)), 13.0, Bold, tone, Left);
-            self.c.text(WIDTH - 12.0, y + 14.0, &n.left.map_or("libre".into(), duration), 13.0, Medium, t.text, Right);
-            let waits = label == "Sesión" && q.week.as_ref().is_some_and(|w| w.at(now).free <= 0.0);
+            self.c.text(x + 4.0, y + 14.0, &l.pct(self.num(n.free)), 13.0, Bold, tone, Left);
+            self.c.text(WIDTH - 12.0, y + 14.0, &n.left.map_or(l.t("libre", "full").into(), duration), 13.0, Medium, t.text, Right);
+            let waits = is_session && q.week.as_ref().is_some_and(|w| w.at(now).free <= 0.0);
             let (s, c) = match n.pace {
-                _ if waits && n.free > 0.0 => ("Espera a la semana".to_string(), t.out),
-                Pace::Out => ("Agotada".to_string(), t.out),
-                Pace::CutsIn(m) => (format!("Se corta en {}", rough(m)), t.low),
-                Pace::Enough => ("Te alcanza".into(), t.muted),
-                Pace::Unknown => ("Sin empezar".into(), t.muted),
+                _ if waits && n.free > 0.0 => (l.t("Espera a la semana", "Waiting for the week").to_string(), t.out),
+                Pace::Out => (l.t("Agotada", "Used up").to_string(), t.out),
+                Pace::CutsIn(m) => (say!(l, "Se corta en {}", "Runs out in {}", rough(m)), t.low),
+                Pace::Enough => (l.t("Te alcanza", "Will last").into(), t.muted),
+                Pace::Unknown => (l.t("Sin empezar", "Not started").into(), t.muted),
             };
             self.c.text(120.0, y + 29.5, &s, 11.5, Regular, c, Left);
             if let (Some(at), Some(_)) = (win.resets_at, n.left) {
-                self.c.text(WIDTH - 12.0, y + 29.5, &clock(at, now), 11.5, Regular, t.muted, Right);
+                self.c.text(WIDTH - 12.0, y + 29.5, &clock(at, now, l), 11.5, Regular, t.muted, Right);
             }
             y += 42.0;
         }
         let mut facts: Vec<String> = vec![];
         if let Some((n, next)) = q.resets {
-            let s = if n == 1 { "1 reset guardado".into() } else { format!("{n} resets guardados") };
+            let s = if n == 1 { l.t("1 reset guardado", "1 saved reset").into() } else { say!(l, "{n} resets guardados", "{n} saved resets") };
             facts.push(match next {
-                Some(e) if n == 1 => format!("{s}, vence el {}", day(e)),
-                Some(e) => format!("{s}, uno vence el {}", day(e)),
+                Some(e) if n == 1 => say!(l, "{s}, vence el {}", "{s}, expires {}", day(e, l)),
+                Some(e) => say!(l, "{s}, uno vence el {}", "{s}, one expires {}", day(e, l)),
                 None => s,
             });
         }
-        facts.extend(q.extra.clone());
+        facts.extend(q.extra_use.as_ref().map(|x| x.text(l)));
         if !q.models.is_empty() {
-            let m: Vec<_> = q.models.iter().map(|(n, u)| format!("{n} {} %", self.num(100.0 - u))).collect();
-            facts.push(format!("En la semana: {}", m.join(", ")));
+            let m: Vec<_> = q.models.iter().map(|(n, u)| format!("{n} {}", l.pct(self.num(100.0 - u)))).collect();
+            facts.push(say!(l, "En la semana: {}", "This week: {}", m.join(", ")));
         }
         if let Some(p) = r.problem {
-            facts.push(problem_text(p, r.account.provider));
+            facts.push(problem_text(p, r.account.provider, l));
         }
         self.facts(i, r.who(), &facts)
     }
 
     /// Pie del detalle: de quién es la cuenta y lo demás que se sepa.
     fn facts(&mut self, i: usize, who: Option<&str>, facts: &[String]) -> f32 {
-        let (t, mut y) = (self.t, HEAD + 114.0);
+        let (t, l, mut y) = (self.t, self.l, HEAD + 114.0);
         self.c.hline(0.0, y, WIDTH, t.line);
-        let who = self.c.fit(who.unwrap_or("El CLI no dice de qué cuenta es"), 12.5, Medium, WIDTH - 126.0);
-        self.link(WIDTH - 12.0, y + 19.0, "Volver a entrar", Action::Relogin(i), "");
+        let who = self.c.fit(who.unwrap_or(l.t("El CLI no dice de qué cuenta es", "The CLI doesn't say whose it is")), 12.5, Medium, WIDTH - 126.0);
+        self.link(WIDTH - 12.0, y + 19.0, l.t("Volver a entrar", "Sign in again"), Action::Relogin(i), "");
         self.c.text(12.0, y + 19.0, &who, 12.5, Medium, t.text, Left);
         y += 19.0;
         for f in facts {
@@ -697,7 +730,87 @@ impl Ui<'_, '_> {
             self.c.text(12.0, y + 17.0, &f, 11.5, Regular, t.muted, Left);
             y += 17.0;
         }
-        y + 10.0
+        y += 14.0;
+        self.soft_button(12.0, y, 162.0, 30.0, l.t("Abrir terminal", "Open terminal"), Action::Terminal(i));
+        self.soft_button(182.0, y, 162.0, 30.0, l.t("Historial", "History"), Action::History(i));
+        y + 42.0
+    }
+
+    // ------------------------------------------------------------ historial
+
+    fn history(&mut self, i: usize) -> f32 {
+        let (t, l, now) = (self.t, self.l, self.at.now);
+        let r = &self.app.rows[i];
+        self.sub_head(&r.account.name, l.t("historial", "history"), 321.0);
+        let empty = Log::default();
+        let log = self.app.history.of(&r.account.dir, r.who()).unwrap_or(&empty);
+        if log.weeks.is_empty() {
+            let (a, b) = if r.reading.as_ref().is_some_and(|q| q.week.is_none()) {
+                (l.t("Esta cuenta no tiene límite semanal.", "This account has no weekly limit."), "")
+            } else {
+                (
+                    l.t("Todavía no hay nada para mostrar.", "Nothing to show yet."),
+                    l.t("restat lo va armando mientras está abierto.", "restat builds it while it's running."),
+                )
+            };
+            self.c.text(12.0, HEAD + 24.0, a, 13.0, Semi, t.text, Left);
+            self.c.text(12.0, HEAD + 42.0, b, 11.5, Regular, t.muted, Left);
+            return HEAD + 56.0;
+        }
+
+        // Cuánto de la semana se gastó en cada uno de los últimos catorce días.
+        const DAYS: i32 = 14;
+        self.c.text(12.0, HEAD + 20.0, l.t("Por día", "Per day"), 13.0, Semi, t.text, Left);
+        self.c.text(WIDTH - 12.0, HEAD + 20.0, l.t("% de la semana", "% of the week"), 11.5, Regular, t.muted, Right);
+        let (today, base, tall) = (day_number(now), HEAD + 92.0, 44.0);
+        let spent = |d: i32| log.days.iter().find(|x| x.0 == d).map(|x| x.1);
+        let top = (0..DAYS).filter_map(|k| spent(today - k)).fold(10.0, f64::max);
+        let cell = (WIDTH - 24.0) / DAYS as f32;
+        for k in 0..DAYS {
+            let d = today - (DAYS - 1 - k);
+            let cx = 12.0 + cell * (k as f32 + 0.5);
+            // Un día sin lecturas queda en blanco: no es lo mismo que no haber gastado.
+            if let Some(v) = spent(d) {
+                let h = ((v / top) as f32 * tall).max(1.5);
+                self.c.rect(cx - 8.0, base - h, 16.0, h, 3.0f32.min(h / 2.0), if d == today { t.accent } else { t.accent.alpha(0.55) });
+                if v >= 0.5 {
+                    self.c.text(cx, base - h - 4.0, &format!("{v:.0}"), 11.0, Medium, t.text, Center);
+                }
+            }
+            let (w, c) = if d == today { (Semi, t.text) } else { (Regular, t.muted) };
+            self.c.text(cx, base + 14.0, &day_of_month(d).to_string(), 11.0, w, c, Center);
+        }
+
+        let mut y = base + 24.0;
+        self.c.hline(0.0, y, WIDTH, t.line);
+        self.c.text(12.0, y + 20.0, l.t("Por semana", "Per week"), 13.0, Semi, t.text, Left);
+        y += 26.0;
+        for w in log.weeks.iter().rev().take(6) {
+            let open = !w.closed(now);
+            let label = if open { l.t("Esta", "Current").to_string() } else { say!(l, "Al {}", "To {}", day(w.resets_at, l)) };
+            self.c.text(12.0, y + 15.0, &label, 12.0, Regular, t.muted, Left);
+            let (x, wide) = (72.0, 112.0);
+            let used = (w.used / 100.0) as f32 * wide;
+            // Lo que se venció sin usar va del mismo color que «queda poco», más suave.
+            let known = !open && w.is_exact();
+            self.c.rect(x, y + 7.5, wide, 7.0, 3.5, if known { t.low.alpha(0.45) } else { t.track });
+            if used > 0.5 {
+                self.c.rect(x, y + 7.5, used.max(4.0), 7.0, 3.5, t.accent);
+            }
+            let left = match (open, known) {
+                (true, _) => say!(l, "{:.0} % usado", "{:.0}% used", w.used),
+                (_, true) => say!(l, "{:.0} % usado, {:.0} % vencido", "{:.0}% used, {:.0}% expired", w.used, 100.0 - w.used.round()),
+                _ => say!(l, "Al menos {:.0} % usado", "At least {:.0}% used", w.used),
+            };
+            self.c.text(WIDTH - 12.0, y + 15.0, &left, 11.5, Medium, t.text, Right);
+            y += 21.0;
+        }
+        let note = match log.wasted(now) {
+            Some(v) => say!(l, "En promedio se te vence {v:.0} % de la semana sin usar.", "On average, {v:.0}% of your week expires unused."),
+            None => l.t("El promedio aparece con dos semanas completas.", "The average shows up after two full weeks.").into(),
+        };
+        self.c.text(12.0, y + 17.0, &note, 11.5, Regular, t.muted, Left);
+        y + 28.0
     }
 
     // ------------------------------------------------------------ cuentas nuevas
@@ -732,24 +845,30 @@ impl Ui<'_, '_> {
     }
 
     fn empty(&mut self) -> f32 {
-        let t = self.t;
+        let (t, l) = (self.t, self.l);
         logo(&mut self.c, 14.0, 14.0, 48.0, 0.7, &self.t.skin());
         self.close_button();
-        self.c.text(76.0, 34.0, "Todavía no hay cuentas", 14.0, Semi, t.text, Left);
-        self.c.text(76.0, 52.0, "Entrá con Codex o Claude y mirá tu cuota acá.", 11.5, Regular, t.muted, Left);
+        self.c.text(76.0, 34.0, l.t("Todavía no hay cuentas", "No accounts yet"), 14.0, Semi, t.text, Left);
+        self.c.text(
+            76.0,
+            52.0,
+            l.t("Entrá con Codex o Claude y mirá tu cuota acá.", "Sign in to Codex or Claude to see your quota."),
+            11.5,
+            Regular,
+            t.muted,
+            Left,
+        );
         let hidden = self.app.hidden_count();
-        self.button(14.0, 74.0, if hidden > 0 { 158.0 } else { 328.0 }, 34.0, "Agregar cuenta", Action::GoAdd, true);
+        self.button(14.0, 74.0, if hidden > 0 { 158.0 } else { 328.0 }, 34.0, l.t("Agregar cuenta", "Add account"), Action::GoAdd, true);
         if hidden > 0 {
-            let over = self.hit(184.0, 74.0, 158.0, 34.0, Action::ShowHidden, "");
-            self.c.rect(184.0, 74.0, 158.0, 34.0, 9.0, if over { t.line } else { t.raised });
-            self.c.text(263.0, 95.5, "Mostrar ocultas", 13.0, Semi, t.text, Center);
+            self.soft_button(184.0, 74.0, 158.0, 34.0, l.t("Mostrar ocultas", "Show hidden"), Action::ShowHidden);
         }
         122.0
     }
 
     fn pick(&mut self) -> f32 {
-        let t = self.t;
-        self.sub_head("Agregar cuenta", "", 321.0);
+        let (t, l) = (self.t, self.l);
+        self.sub_head(l.t("Agregar cuenta", "Add account"), "", 321.0);
         for (i, (p, label)) in [(Provider::Codex, "Codex"), (Provider::Claude, "Claude Code")].into_iter().enumerate() {
             let (x, y, on) = (12.0 + 170.0 * i as f32, HEAD + 11.0, self.app.picked == p);
             let over = self.hit(x, y, 162.0, 38.0, Action::Pick(p), "");
@@ -760,71 +879,87 @@ impl Ui<'_, '_> {
             self.mark(p, x + 12.0, y + 19.0, 9.0);
             self.c.text(x + 29.0, y + 23.5, label, 13.5, Semi, t.text, Left);
         }
-        self.field(12.0, HEAD + 59.0, 252.0, 32.0, "Nombre");
-        self.button(272.0, HEAD + 59.0, 72.0, 32.0, "Entrar", Action::Connect, true);
+        self.field(12.0, HEAD + 59.0, 252.0, 32.0, l.t("Nombre", "Name"));
+        self.button(272.0, HEAD + 59.0, 72.0, 32.0, l.t("Entrar", "Sign in"), Action::Connect, true);
         HEAD + 103.0
     }
 
-    fn login(&mut self, l: &LoginState) -> f32 {
-        let (t, p) = (self.t, l.account.provider);
-        let title = if l.is_again() { format!("Volver a entrar: {}", l.account.name) } else { format!("Entrar a {}", p.label()) };
+    fn login(&mut self, s: &LoginState) -> f32 {
+        let (t, l, p) = (self.t, self.l, s.account.provider);
+        let title =
+            if s.is_again() { say!(l, "Volver a entrar: {}", "Sign in again: {}", s.account.name) } else { say!(l, "Entrar a {}", "Sign in to {}", p.label()) };
         // Para no entrar con otra cuenta por error.
-        let who = self.app.rows.iter().find(|r| l.is_again() && r.account.dir == l.account.dir).and_then(|r| r.who()).unwrap_or("");
+        let who = self.app.rows.iter().find(|r| s.is_again() && r.account.dir == s.account.dir).and_then(|r| r.who()).unwrap_or("");
         self.sub_head(&title, who, 321.0);
         let y = HEAD + 11.0;
-        let help = |u: &mut Self, s: &str, c: Rgba| {
-            u.c.text(12.0, y + 12.0, s, 12.5, Regular, c, Left);
+        let help = |u: &mut Self, text: &str, c: Rgba| {
+            u.c.text(12.0, y + 12.0, text, 12.5, Regular, c, Left);
         };
-        if let Some(e) = l.failed.filter(|e| matches!(e, Problem::MissingCli | Problem::OldCli)) {
-            let name = if p == Provider::Codex { "Codex" } else { "Claude Code" };
-            let s = if e == Problem::MissingCli { format!("No encuentro {name} en esta PC.") } else { format!("Hay que actualizar {name}.") };
-            help(self, &s, t.text);
-            self.button(12.0, y + 24.0, 158.0, 34.0, "Cómo instalarlo", Action::Install(p), true);
-            let over = self.hit(182.0, y + 24.0, 162.0, 34.0, Action::OpenBrowser, "");
-            self.c.rect(182.0, y + 24.0, 162.0, 34.0, 9.0, if over { t.line } else { t.raised });
-            self.c.text(263.0, y + 45.5, "Probar de nuevo", 13.0, Semi, t.text, Center);
+        if let Some(e) = s.failed.filter(|e| matches!(e, Problem::MissingCli | Problem::OldCli)) {
+            help(self, &format!("{}.", problem_text(e, p, l)), t.text);
+            self.button(12.0, y + 24.0, 158.0, 34.0, l.t("Cómo instalarlo", "How to install it"), Action::Install(p), true);
+            self.soft_button(182.0, y + 24.0, 162.0, 34.0, l.t("Probar de nuevo", "Try again"), Action::OpenBrowser);
             return y + 70.0;
         }
-        let failed = l.failed.is_some();
-        let by_browser = p == Provider::Codex && l.url.is_some() && l.code.is_none();
+        let failed = s.failed.is_some();
+        let by_browser = p == Provider::Codex && s.url.is_some() && s.code.is_none();
         match p {
             Provider::Codex => {
-                help(self, if by_browser { "Entrá en el navegador con esa cuenta." } else { "Pegá este código en la página que se abre." }, t.muted);
-                self.c.rect(12.0, y + 26.0, 212.0, 40.0, 10.0, t.raised);
-                let (s, size) = match (&l.code, by_browser) {
-                    (Some(c), _) => (c.chars().map(|c| format!("{c}\u{a0}")).collect::<String>().trim_end().to_string(), 20.0),
-                    (None, true) => ("Sin código esta vez".into(), 13.0),
-                    _ if failed => ("Sin código".into(), 13.0),
-                    _ => ("Pidiendo el código…".into(), 13.0),
-                };
-                let c = if l.code.is_some() { t.text } else { t.muted };
-                self.c.text(118.0, y + 46.0 + size * 0.35, &s, size, if l.code.is_some() { Bold } else { Regular }, c, Center);
-                let text = if failed {
-                    "Reintentar"
-                } else if by_browser {
-                    "Abrir página"
+                let how = if by_browser {
+                    l.t("Entrá en el navegador con esa cuenta.", "Sign in to that account in the browser.")
                 } else {
-                    "Copiar y abrir"
+                    l.t("Pegá este código en la página que se abre.", "Paste this code on the page that opens.")
                 };
-                self.button(232.0, y + 26.0, 112.0, 40.0, text, Action::OpenBrowser, l.url.is_some() || failed);
+                help(self, how, t.muted);
+                self.c.rect(12.0, y + 26.0, 212.0, 40.0, 10.0, t.raised);
+                let (code, size) = match (&s.code, by_browser) {
+                    (Some(c), _) => (c.chars().map(|c| format!("{c}\u{a0}")).collect::<String>().trim_end().to_string(), 20.0),
+                    (None, true) => (l.t("Sin código esta vez", "No code this time").into(), 13.0),
+                    _ if failed => (l.t("Sin código", "No code").into(), 13.0),
+                    _ => (l.t("Pidiendo el código…", "Getting the code…").into(), 13.0),
+                };
+                let c = if s.code.is_some() { t.text } else { t.muted };
+                self.c.text(118.0, y + 46.0 + size * 0.35, &code, size, if s.code.is_some() { Bold } else { Regular }, c, Center);
+                let text = if failed {
+                    l.t("Reintentar", "Retry")
+                } else if by_browser {
+                    l.t("Abrir página", "Open page")
+                } else {
+                    l.t("Copiar y abrir", "Copy and open")
+                };
+                self.button(232.0, y + 26.0, 112.0, 40.0, text, Action::OpenBrowser, s.url.is_some() || failed);
             }
             Provider::Claude => {
-                help(self, "Entrá en el navegador. Si te muestra un código, pegalo acá.", t.muted);
-                self.field(12.0, y + 26.0, 196.0, 40.0, "Código");
-                let typed = !self.app.field.text.is_empty() && l.started;
-                let (text, a) = if typed { ("Enviar código", Action::SubmitCode) } else { ("Abrir navegador", Action::OpenBrowser) };
+                help(
+                    self,
+                    l.t("Entrá en el navegador. Si te muestra un código, pegalo acá.", "Sign in using the browser. If it shows a code, paste it here."),
+                    t.muted,
+                );
+                self.field(12.0, y + 26.0, 196.0, 40.0, l.t("Código", "Code"));
+                let typed = !self.app.field.text.is_empty() && s.started;
+                let (text, a) = if typed {
+                    (l.t("Enviar código", "Send code"), Action::SubmitCode)
+                } else {
+                    (l.t("Abrir navegador", "Open browser"), Action::OpenBrowser)
+                };
                 self.button(216.0, y + 26.0, 128.0, 40.0, text, a, true);
             }
         }
-        let (s, c) = match l.failed {
-            Some(Problem::Login) => ("No se completó el ingreso. Probá de nuevo.", t.out),
-            Some(_) => ("No hubo respuesta. Revisá tu conexión.", t.out),
-            None if l.waiting => ("Esperando tu autorización…", t.muted),
-            None => ("Se conecta solo cuando termines", t.muted),
+        let (state, c) = match s.failed {
+            Some(Problem::Login) => (l.t("No se completó el ingreso. Probá de nuevo.", "Sign-in wasn't completed. Try again."), t.out),
+            Some(_) => (l.t("No hubo respuesta. Revisá tu conexión.", "No response. Check your connection."), t.out),
+            None if s.waiting => (l.t("Esperando tu autorización…", "Waiting for your approval…"), t.muted),
+            None => (l.t("Se conecta solo cuando termines", "Connects by itself when you finish"), t.muted),
         };
-        self.c.text(12.0, y + 85.0, s, 11.5, Regular, c, Left);
-        if p == Provider::Claude || l.url.is_some() {
-            self.link(WIDTH - 12.0, y + 85.0, if l.copied { "Enlace copiado" } else { "Copiar enlace" }, Action::CopyLink, "");
+        self.c.text(12.0, y + 85.0, state, 11.5, Regular, c, Left);
+        if p == Provider::Claude || s.url.is_some() {
+            self.link(
+                WIDTH - 12.0,
+                y + 85.0,
+                if s.copied { l.t("Enlace copiado", "Link copied") } else { l.t("Copiar enlace", "Copy link") },
+                Action::CopyLink,
+                "",
+            );
         }
         y + 98.0
     }
@@ -832,20 +967,23 @@ impl Ui<'_, '_> {
     // ------------------------------------------------------------ ajustes
 
     fn settings(&mut self) -> f32 {
-        let t = self.t;
+        let (t, l) = (self.t, self.l);
         let s = self.app.settings.clone();
-        self.sub_head("Ajustes", concat!("restat ", env!("CARGO_PKG_VERSION")), 321.0);
+        let newer = self.app.newer().map(String::from);
+        let known = s.updates && !s.latest.is_empty() && newer.is_none();
+        let note = concat!("restat ", env!("CARGO_PKG_VERSION")).to_string() + if known { l.t(", al día", ", up to date") } else { "" };
+        self.sub_head(l.t("Ajustes", "Settings"), &note, 321.0);
         let mut y = HEAD + 5.0;
         // Cada tema se muestra con su propio fondo y su propio arco; el nombre sale arriba.
         const PER_ROW: usize = 6;
         let cell = (WIDTH - 24.0 + 6.0) / PER_ROW as f32;
-        let mut named = t.name;
+        let mut named = t.name[l as usize];
         for (i, o) in THEMES.iter().enumerate() {
             let (x, cy) = (12.0 + cell * (i % PER_ROW) as f32, y + 32.0 + 40.0 * (i / PER_ROW) as f32);
             let (w, h) = (cell - 6.0, 34.0);
             let over = self.hit(x, cy, w, h, Action::Set(Toggle::Theme(i)), "");
             if over || self.app.focus == Some(self.hits.len() - 1) {
-                named = o.name;
+                named = o.name[l as usize];
             }
             self.c.rect(x, cy, w, h, 9.0, o.bg);
             let on = o.id == t.id;
@@ -853,57 +991,68 @@ impl Ui<'_, '_> {
             self.c.gauge(x + w / 2.0, cy + h / 2.0 + 1.5, 9.5, 4.0, 1.0, o.track);
             self.c.gauge(x + w / 2.0, cy + h / 2.0 + 1.5, 9.5, 4.0, 0.7, Ink::Logo(o.level));
         }
-        self.c.text(12.0, y + 20.5, "Tema", 13.0, Regular, t.text, Left);
+        self.c.text(12.0, y + 20.5, l.t("Tema", "Theme"), 13.0, Regular, t.text, Left);
         self.c.text(WIDTH - 12.0, y + 20.5, named, 13.0, Semi, t.text, Right);
         y += 32.0 + 40.0 * THEMES.len().div_ceil(PER_ROW) as f32 + 2.0;
         type Pair = (&'static str, fn(bool) -> Toggle, bool, [&'static str; 2]);
-        let rows: [Pair; 5] = [
-            ("Porcentaje", |v| Toggle::ShowUsed(!v), !s.show_used, ["Libre", "Usado"]),
-            ("Tamaño", |v| Toggle::Large(!v), !s.large, ["Normal", "Grande"]),
-            ("Siempre encima", Toggle::OnTop, s.on_top, ["Sí", "No"]),
-            ("Abrir con Windows", Toggle::Startup, self.app.startup, ["Sí", "No"]),
-            ("Avisar cuando vuelve la cuota", Toggle::Notify, s.notify, ["Sí", "No"]),
+        let yes = [l.t("Sí", "Yes"), "No"];
+        let rows: [Pair; 8] = [
+            // Los nombres de los idiomas no se traducen.
+            ("Idioma / Language", |v| Toggle::Lang(if v { Lang::Es } else { Lang::En }), l == Lang::Es, ["Español", "English"]),
+            (l.t("Porcentaje", "Percentage"), |v| Toggle::ShowUsed(!v), !s.show_used, [l.t("Libre", "Left"), l.t("Usado", "Used")]),
+            (l.t("Tamaño", "Size"), |v| Toggle::Large(!v), !s.large, ["Normal", l.t("Grande", "Large")]),
+            (l.t("Siempre encima", "Always on top"), Toggle::OnTop, s.on_top, yes),
+            (l.t("Abrir con Windows", "Open with Windows"), Toggle::Startup, self.app.startup, yes),
+            (l.t("Avisar cuando vuelve la cuota", "Tell me when quota is back"), Toggle::Notify, s.notify, yes),
+            (l.t("Avisar antes de que se corte", "Warn me before it runs out"), Toggle::Warn, s.warn, yes),
+            (l.t("Avisar si hay versión nueva", "Tell me about new versions"), Toggle::Updates, s.updates, yes),
         ];
         for (label, make, first, [a, b]) in rows {
             self.c.text(12.0, y + 20.5, label, 13.0, Regular, t.text, Left);
             self.choice(WIDTH - 12.0 - 120.0, y + 3.0, 58.0, &[(a, Action::Set(make(true)), first), (b, Action::Set(make(false)), !first)]);
             y += 32.0;
         }
-        self.c.text(12.0, y + 20.5, "Opacidad en reposo", 13.0, Regular, t.text, Left);
+        self.c.text(12.0, y + 20.5, l.t("Opacidad en reposo", "Opacity when idle"), 13.0, Regular, t.text, Left);
         let (x, w) = (194.0, 112.0);
         self.hit(x, y + 4.0, w, 24.0, Action::Opacity, "");
         let at = x + 7.0 + (w - 14.0) * (s.opacity as f32 - 40.0) / 60.0;
         self.c.rect(x + 2.0, y + 14.0, w - 4.0, 4.0, 2.0, t.track);
         self.c.rect(x + 2.0, y + 14.0, at - x - 2.0, 4.0, 2.0, t.accent);
         self.c.rect(at - 7.0, y + 9.0, 14.0, 14.0, 7.0, t.accent);
-        self.c.text(WIDTH - 12.0, y + 20.5, &format!("{} %", s.opacity), 12.0, Regular, t.muted, Right);
+        self.c.text(WIDTH - 12.0, y + 20.5, &l.pct(s.opacity), 12.0, Regular, t.muted, Right);
         y += 32.0;
         let hidden = self.app.hidden_count();
         if hidden > 0 {
-            let text = if hidden == 1 { "1 cuenta oculta".into() } else { format!("{hidden} cuentas ocultas") };
+            let text =
+                if hidden == 1 { l.t("1 cuenta oculta", "1 hidden account").into() } else { say!(l, "{hidden} cuentas ocultas", "{hidden} hidden accounts") };
             self.c.text(12.0, y + 20.5, &text, 13.0, Regular, t.text, Left);
-            self.link(WIDTH - 12.0, y + 20.5, "Mostrar", Action::ShowHidden, "");
+            self.link(WIDTH - 12.0, y + 20.5, l.t("Mostrar", "Show"), Action::ShowHidden, "");
+            y += 32.0;
+        }
+        if let Some(v) = newer {
+            self.c.text(12.0, y + 20.5, &say!(l, "Salió restat {v}", "restat {v} is out"), 13.0, Regular, t.text, Left);
+            self.link(WIDTH - 12.0, y + 20.5, l.t("Descargar", "Download"), Action::Download, "");
             y += 32.0;
         }
         y + 6.0
     }
 }
 
-fn short_problem(p: Problem) -> &'static str {
+fn short_problem(p: Problem, l: Lang) -> &'static str {
     match p {
-        Problem::Login => "Volver a entrar",
-        Problem::MissingCli => "Falta el CLI",
-        Problem::OldCli => "CLI antiguo",
-        Problem::Unreachable => "Sin respuesta",
+        Problem::Login => l.t("Volver a entrar", "Sign in again"),
+        Problem::MissingCli => l.t("Falta el CLI", "CLI missing"),
+        Problem::OldCli => l.t("CLI antiguo", "Old CLI"),
+        Problem::Unreachable => l.t("Sin respuesta", "No response"),
     }
 }
 
-fn problem_text(p: Problem, who: Provider) -> String {
+fn problem_text(p: Problem, who: Provider, l: Lang) -> String {
     let name = if who == Provider::Codex { "Codex" } else { "Claude Code" };
     match p {
-        Problem::Login => "Se venció el ingreso".into(),
-        Problem::MissingCli => format!("No encuentro {name} en esta PC"),
-        Problem::OldCli => format!("Hay que actualizar {name}"),
-        Problem::Unreachable => format!("{name} no respondió"),
+        Problem::Login => l.t("Se venció el ingreso", "Signed out").into(),
+        Problem::MissingCli => say!(l, "No encuentro {name} en esta PC", "Can't find {name} on this PC"),
+        Problem::OldCli => say!(l, "Hay que actualizar {name}", "{name} needs an update"),
+        Problem::Unreachable => say!(l, "{name} no respondió", "{name} didn't respond"),
     }
 }

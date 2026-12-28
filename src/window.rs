@@ -2,8 +2,11 @@
 use restat::app::{Action, App, Clock, Effect, Key};
 use restat::canvas::{Canvas, Fonts};
 use restat::cli::{self, Login, LoginEvent};
+use restat::history::History;
+use restat::lang::Lang;
 use restat::profiles::{self, Account, Settings};
 use restat::quota::{duration, Problem, Reading};
+use restat::say;
 use restat::themes::Theme;
 use restat::views;
 use std::cell::RefCell;
@@ -14,6 +17,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use windows_sys::core::PCWSTR;
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -31,16 +35,22 @@ const WM_TRAY: u32 = WM_APP + 2;
 const WM_SHOW: u32 = WM_APP + 3;
 const TICK: usize = 1;
 const FRAME: usize = 2;
+/// Cuadros del gesto del ícono: 25 por segundo, para no cargar al Explorador.
+const WINK: usize = 3;
 const POLL: Duration = Duration::from_secs(5 * 60);
 const CF_UNICODETEXT: u32 = 13;
 
 const MENU_TOGGLE: usize = 1;
 const MENU_REFRESH: usize = 2;
 const MENU_QUIT: usize = 3;
+const MENU_TERMINAL: usize = 4;
+/// Clic en una notificación (NIN_BALLOONUSERCLICK).
+const BALLOON_CLICK: u32 = WM_USER + 5;
 
 enum Msg {
-    Read(PathBuf, Result<Reading, Problem>),
+    Read(PathBuf, Box<Result<Reading, Problem>>),
     Login(u32, LoginEvent),
+    Latest(Option<String>),
 }
 
 struct Win {
@@ -66,8 +76,11 @@ struct Win {
     sliding: bool,
     tracking: bool,
     icon: HICON,
-    icon_key: (i32, bool, &'static str),
+    icon_key: (i32, i32, &'static str),
     animating: bool,
+    winking: bool,
+    /// Qué abre el clic en la última notificación.
+    balloon_url: Option<&'static str>,
     rescaling: bool,
     taskbar_created: u32,
 }
@@ -114,17 +127,27 @@ fn copy_into(to: &mut [u16], s: &str) {
     }
 }
 
+fn system_lang() -> Lang {
+    // Los diez bits de abajo son el idioma; 0x0A es español, de cualquier país.
+    if unsafe { GetUserDefaultUILanguage() } & 0x3FF == 0x0A {
+        Lang::Es
+    } else {
+        Lang::En
+    }
+}
+
 /// Sin consola, un fallo se iría en silencio: queda escrito y a la vista.
 fn report_panics(dir: PathBuf) {
     std::panic::set_hook(Box::new(move |p| {
+        let l = system_lang();
         let at = p.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
         let what = p.payload();
         let what = what.downcast_ref::<String>().map(String::as_str).or(what.downcast_ref::<&str>().copied()).unwrap_or("?");
-        let text = format!("restat {} se detuvo en {at}\r\n{what}\r\n", env!("CARGO_PKG_VERSION"));
+        let text = say!(l, "restat {} se detuvo en {at}\r\n{what}\r\n", "restat {} stopped at {at}\r\n{what}\r\n", env!("CARGO_PKG_VERSION"));
         let file = dir.join("error.log");
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(&file, &text);
-        let text = format!("{text}\r\nEl detalle quedó en {}", file.display());
+        let text = say!(l, "{text}\r\nEl detalle quedó en {}", "{text}\r\nThe details are in {}", file.display());
         unsafe { MessageBoxW(null_mut(), wide(&text).as_ptr(), wide("restat").as_ptr(), MB_ICONERROR | MB_SETFOREGROUND) };
         std::process::exit(1);
     }));
@@ -158,10 +181,11 @@ pub fn run() {
         let hwnd = CreateWindowExW(style, class.as_ptr(), wide("restat").as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), module, null());
         assert!(!hwnd.is_null(), "Windows no pudo crear la ventana ({})", GetLastError());
 
-        let settings = Settings::load(&dir);
+        let settings = Settings::load(&dir, system_lang());
         let start = Instant::now();
         let clock = Clock { now: chrono::Utc::now().timestamp(), ms: 0 };
-        let app = App::new(settings, profiles::load_readings(&dir), &profiles::home(), clock);
+        let mut app = App::new(settings, profiles::load_readings(&dir), &profiles::home(), clock);
+        app.history = History::load(&dir);
         let (tx, rx) = channel();
         let mut w = Win {
             hwnd,
@@ -183,8 +207,10 @@ pub fn run() {
             sliding: false,
             tracking: false,
             icon: null_mut(),
-            icon_key: (-1, false, ""),
+            icon_key: (-1, -1, ""),
             animating: false,
+            winking: false,
+            balloon_url: None,
             rescaling: false,
             taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
         };
@@ -272,6 +298,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 w.show(show);
                 After { focus: show, ..Default::default() }
             }),
+            BALLOON_CLICK => with(|w| match w.balloon_url.take() {
+                Some(u) => {
+                    open_url(u);
+                    After::default()
+                }
+                None => {
+                    w.show(true);
+                    After { focus: true, ..Default::default() }
+                }
+            }),
             WM_RBUTTONUP | WM_CONTEXTMENU => with(|_| After { menu: Some(true), ..Default::default() }),
             _ => {}
         },
@@ -285,6 +321,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 w.poll(true);
                 w.paint();
                 After::default()
+            }
+            MENU_TERMINAL => {
+                let c = w.clock();
+                let fx = w.app.best(c.now).map(|b| w.app.act(Action::Terminal(b.0), c));
+                w.finish(fx.unwrap_or_default())
             }
             MENU_QUIT => After { quit: true, ..Default::default() },
             _ => After::default(),
@@ -322,11 +363,23 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 unsafe fn menu(hwnd: HWND, from_tray: bool) {
     let m = CreatePopupMenu();
     let shown = IsWindowVisible(hwnd) != 0;
-    AppendMenuW(m, MF_STRING, MENU_TOGGLE, wide(if shown { "Ocultar" } else { "Mostrar" }).as_ptr());
-    AppendMenuW(m, MF_STRING, MENU_REFRESH, wide("Actualizar ahora").as_ptr());
+    let state = WIN.with(|s| {
+        let s = s.try_borrow().ok()?;
+        let app = &s.as_ref()?.app;
+        let best = app.best(chrono::Utc::now().timestamp()).map(|b| app.rows[b.0].account.name.clone());
+        Some((app.lang(), best))
+    });
+    let (l, best) = state.unwrap_or_default();
+    AppendMenuW(m, MF_STRING, MENU_TOGGLE, wide(if shown { l.t("Ocultar", "Hide") } else { l.t("Mostrar", "Show") }).as_ptr());
+    AppendMenuW(m, MF_STRING, MENU_REFRESH, wide(l.t("Actualizar ahora", "Refresh now")).as_ptr());
+    if let Some(name) = best {
+        // En un menú, & marca la tecla de acceso: el nombre va con && para que se vea tal cual.
+        let name = name.replace('&', "&&");
+        AppendMenuW(m, MF_STRING, MENU_TERMINAL, wide(&say!(l, "Abrir terminal con {name}", "Open terminal with {name}")).as_ptr());
+    }
     if from_tray {
         AppendMenuW(m, MF_SEPARATOR, 0, null());
-        AppendMenuW(m, MF_STRING, MENU_QUIT, wide("Salir").as_ptr());
+        AppendMenuW(m, MF_STRING, MENU_QUIT, wide(l.t("Salir", "Quit")).as_ptr());
     }
     let mut p: POINT = zeroed();
     GetCursorPos(&mut p);
@@ -376,7 +429,15 @@ impl Win {
         self.app.focus = self.app.focus.filter(|i| *i < self.app.hits.len());
         self.size = (cv.pix.width() as i32, cv.pix.height() as i32);
         self.present(&cv);
-        self.update_icon(c);
+        let wink = self.app.winking(c.ms);
+        if wink && !self.winking {
+            self.winking = true;
+            unsafe { SetTimer(self.hwnd, WINK, 40, None) };
+        }
+        // Durante el gesto, el ícono lo dibuja su propio reloj.
+        if !self.winking {
+            self.update_icon(c);
+        }
         // Al pasar a otro monitor la escala cambia recién cuando la ventana llegó.
         if unsafe { GetDpiForWindow(self.hwnd) }.max(96) != self.dpi && !std::mem::replace(&mut self.rescaling, true) {
             self.paint();
@@ -463,10 +524,11 @@ impl Win {
 
     /// El ícono de la bandeja es el logo con el nivel de tu mejor cuenta.
     fn update_icon(&mut self, c: Clock) {
-        let best = self.app.best(c.now).map(|b| b.0).and_then(|i| self.app.rows[i].shown());
-        let main = best.and_then(|q| q.session.as_ref().or(q.week.as_ref())).map(|w| w.at(c.now).free);
+        let look = self.app.icon(c);
         let theme = Theme::find(&self.app.settings.theme);
-        let key = (main.map_or(0, |f| f.round() as i32), self.app.visible().next().is_some(), theme.id);
+        // Fuera del gesto alcanza con el nivel; adentro cada cuadro es distinto.
+        let frame = if self.app.winking(c.ms) { c.ms as i32 } else { -1 };
+        let key = ((look.level * 100.0).round() as i32, frame, theme.id);
         if key == self.icon_key {
             return;
         }
@@ -475,7 +537,7 @@ impl Win {
         unsafe {
             let px = GetSystemMetricsForDpi(SM_CXSMICON, self.dpi).max(16);
             let mut cv = Canvas::new(&self.fonts, px as f32, px as f32, 1.0);
-            views::logo(&mut cv, 0.0, 0.0, px as f32, main.unwrap_or(0.0) as f32 / 100.0, &theme.skin());
+            views::logo(&mut cv, 0.0, 0.0, px as f32, look.level as f32, &look.skin(theme));
             let mut bits = null_mut();
             let color = CreateDIBSection(null_mut(), &bitmap_info(px, px), DIB_RGB_COLORS, &mut bits, null_mut(), 0);
             if color.is_null() {
@@ -488,7 +550,9 @@ impl Win {
             DeleteObject(mask);
             let old = std::mem::replace(&mut self.icon, icon);
             if new {
-                self.tray(NIM_MODIFY);
+                let mut d = self.tray_data();
+                (d.uFlags, d.hIcon) = (NIF_ICON, icon);
+                Shell_NotifyIconW(NIM_MODIFY, &d);
                 DestroyIcon(old);
             }
         }
@@ -504,9 +568,10 @@ impl Win {
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = self.icon;
         let now = chrono::Utc::now().timestamp();
+        let l = self.app.lang();
         let tip = match (self.app.best(now), self.app.next_back(now)) {
-            (Some((i, free)), _) => format!("restat: usá {} ({free:.0} % libre)", self.app.rows[i].account.name),
-            (None, Some((i, m))) => format!("restat: {} vuelve en {}", self.app.rows[i].account.name, duration(m)),
+            (Some((i, free)), _) => say!(l, "restat: usá {} ({free:.0} % libre)", "restat: use {} ({free:.0}% left)", self.app.rows[i].account.name),
+            (None, Some((i, m))) => say!(l, "restat: {} vuelve en {}", "restat: {} is back in {}", self.app.rows[i].account.name, duration(m)),
             _ => "restat".into(),
         };
         copy_into(&mut d.szTip, &tip);
@@ -529,6 +594,20 @@ impl Win {
         if id == FRAME {
             self.paint();
             return;
+        }
+        if id == WINK {
+            let c = self.clock();
+            if !self.app.winking(c.ms) {
+                self.winking = false;
+                unsafe { KillTimer(self.hwnd, WINK) };
+            }
+            self.update_icon(c);
+            return;
+        }
+        let now = chrono::Utc::now().timestamp();
+        if self.app.update_due(now) {
+            let fx = self.app.check_update(now);
+            self.run(fx);
         }
         if Instant::now() >= self.next_poll {
             self.poll(false);
@@ -558,9 +637,10 @@ impl Win {
         while let Ok(m) = self.rx.try_recv() {
             let c = self.clock();
             let fx = match m {
-                Msg::Read(dir, r) => self.app.on_read(&dir, r, c),
+                Msg::Read(dir, r) => self.app.on_read(&dir, *r, c),
                 Msg::Login(id, e) if id == self.login_id => self.app.on_login(e, c),
                 Msg::Login(..) => vec![],
+                Msg::Latest(tag) => self.app.on_latest(tag.as_deref(), c.now),
             };
             self.run(fx);
             self.plan_next();
@@ -592,14 +672,29 @@ impl Win {
                 }
                 Effect::Copy(s) => set_clipboard(self.hwnd, &s),
                 Effect::OpenUrl(u) => open_url(&u),
-                Effect::Notify { title, text } => self.notify(&title, &text),
+                Effect::Notify { title, text, url } => {
+                    self.balloon_url = url;
+                    self.notify(&title, &text);
+                }
+                Effect::Terminal(a, hello) => cli::terminal(&a, &hello),
+                Effect::CheckUpdate => {
+                    let (tx, hwnd) = (self.tx.clone(), self.hwnd as usize);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Msg::Latest(crate::net::latest_release()));
+                        unsafe { PostMessageW(hwnd as HWND, WM_WAKE, 0, 0) };
+                    });
+                }
                 Effect::Startup(on) => set_startup(on),
-                Effect::Window => self.apply_top(),
+                Effect::Window => {
+                    self.apply_top();
+                    self.tray(NIM_MODIFY);
+                }
                 Effect::HideWindow => self.show(false),
                 Effect::Save => {
                     self.app.settings.save(&self.dir);
                     let all: Vec<_> = self.app.rows.iter().filter_map(|r| Some((r.account.dir.clone(), r.reading.clone()?))).collect();
                     profiles::save_readings(&self.dir, &all);
+                    self.app.history.save(&self.dir);
                 }
             }
         }
@@ -609,7 +704,7 @@ impl Win {
         let (tx, hwnd) = (self.tx.clone(), self.hwnd as usize);
         std::thread::spawn(move || {
             let r = cli::read(&a);
-            let _ = tx.send(Msg::Read(a.dir, r));
+            let _ = tx.send(Msg::Read(a.dir, Box::new(r)));
             unsafe { PostMessageW(hwnd as HWND, WM_WAKE, 0, 0) };
         });
     }
