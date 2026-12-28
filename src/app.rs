@@ -150,6 +150,8 @@ pub struct Row {
     pub session: Tween,
     pub week: Tween,
     was_out: bool,
+    /// El ícono ya festejó que volvió, al llegar la cuenta regresiva a cero.
+    cheered: bool,
 }
 
 impl Row {
@@ -158,6 +160,7 @@ impl Row {
             account,
             // Como estaba al leerla: si volvió con restat cerrado, también se avisa.
             was_out: reading.as_ref().is_some_and(|r| r.is_out(r.read_at)),
+            cheered: false,
             reading,
             problem: None,
             busy: false,
@@ -407,6 +410,30 @@ impl App {
         }
     }
 
+    /// Segundos hasta que cambie alguna cuenta regresiva.
+    pub fn next_change(&self, now: i64) -> Option<i64> {
+        self.visible().filter_map(|(_, r)| r.shown()?.next_change(now)).min()
+    }
+
+    /// Una ventana que se renueva se llena en el momento, sin esperar a la próxima lectura.
+    pub fn settle(&mut self, c: Clock) {
+        let level = self.icon_level(c.now - 1);
+        let mut wink = None;
+        for r in &mut self.rows {
+            if r.levels(c.now) == (r.session.to, r.week.to) {
+                continue;
+            }
+            r.slide(false, self.animate, c);
+            if r.was_out && !r.cheered && !r.account.hidden && r.shown().is_some_and(|q| !q.is_out(c.now)) {
+                r.cheered = true;
+                wink = Some(Wink::new(true, c.ms, level));
+            }
+        }
+        if self.animate && !self.winking(c.ms) {
+            self.wink = wink.or(self.wink);
+        }
+    }
+
     fn sync(&mut self) {
         self.settings.accounts = self.rows.iter().map(|r| r.account.clone()).collect();
     }
@@ -459,7 +486,8 @@ impl App {
                         url: None,
                     });
                 }
-                if r.was_out != out && !first && !r.account.hidden {
+                let cheered = std::mem::take(&mut r.cheered) && !out;
+                if r.was_out != out && !first && !r.account.hidden && !cheered {
                     wink = Some(Wink::new(!out, c.ms, level));
                 }
                 r.was_out = out;
@@ -1079,6 +1107,32 @@ mod tests {
         a.animate = false;
         a.on_read(&dir, read(0.0), Clock { ms: 9000, ..C });
         assert!(!a.winking(9000), "con las animaciones de Windows apagadas no se mueve");
+    }
+
+    #[test]
+    fn the_dial_fills_and_the_icon_winks_once_when_the_countdown_ends() {
+        let mut a = app(&[(0.0, 80.0), (30.0, 80.0)]);
+        a.animate = true;
+        let at = |s: i64| Clock { now: C.now + s, ms: (s * 1000) as u64 };
+        assert_eq!((a.next_change(C.now), a.next_change(C.now + 3590)), (Some(60), Some(1)));
+        a.settle(at(3599));
+        assert!(!a.winking(at(3599).ms) && a.rows[0].session.to == 0.0);
+        a.settle(at(3600));
+        assert!(a.winking(at(3600).ms) && a.rows[0].session.running(at(3600).ms));
+        assert_eq!((a.rows[0].session.to, a.next_change(at(3600).now)), (100.0, None));
+        // La lectura lo confirma: avisa, pero el gesto no se repite.
+        let mut q = a.rows[0].reading.clone().unwrap();
+        q.session = Some(Window { used: 0.0, resets_at: Some(at(3615).now + 18_000), span_min: 300 });
+        let fx = a.on_read(Path::new("/nada/0"), Ok(q.clone()), at(3615));
+        assert_eq!(notices(&fx), ["c0 volvió a tener cuota"]);
+        assert!(!a.winking(at(3615).ms));
+        // Y la próxima vez que se agote y vuelva, sí.
+        q.session.as_mut().unwrap().used = 100.0;
+        a.on_read(Path::new("/nada/0"), Ok(q.clone()), at(3700));
+        assert!(a.winking(at(3700).ms));
+        q.session.as_mut().unwrap().used = 0.0;
+        a.on_read(Path::new("/nada/0"), Ok(q), at(3800));
+        assert!(a.winking(at(3800).ms));
     }
 
     #[test]

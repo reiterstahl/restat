@@ -1,6 +1,6 @@
 [package]
 name = "restat"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Your Codex and Claude Code quota, always in sight."
 license = "MIT"

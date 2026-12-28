@@ -37,6 +37,8 @@ const TICK: usize = 1;
 const FRAME: usize = 2;
 /// Cuadros del gesto del ícono: 25 por segundo, para no cargar al Explorador.
 const WINK: usize = 3;
+/// Despierta justo cuando cambia una cuenta regresiva.
+const COUNT: usize = 4;
 const POLL: Duration = Duration::from_secs(5 * 60);
 const CF_UNICODETEXT: u32 = 13;
 
@@ -421,6 +423,8 @@ impl Win {
 
     fn paint(&mut self) {
         let c = self.clock();
+        self.app.settle(c);
+        self.plan_count(c.now);
         self.drawn_minute = c.now / 60;
         self.dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
         // El dibujo puede cambiar las zonas bajo el mouse: se resuelve y se repinta una vez.
@@ -591,7 +595,7 @@ impl Win {
     // ------------------------------------------------------------ tiempo y lecturas
 
     fn tick(&mut self, id: usize) {
-        if id == FRAME {
+        if id == FRAME || id == COUNT {
             self.paint();
             return;
         }
@@ -615,6 +619,20 @@ impl Win {
         } else if self.drawn_minute != chrono::Utc::now().timestamp() / 60 {
             self.paint();
             self.tray(NIM_MODIFY);
+        }
+    }
+
+    /// Se rearma en cada dibujo, un poco después del cambio de segundo. Escondida no hace falta.
+    fn plan_count(&self, now: i64) {
+        let next = self.app.next_change(now).filter(|_| unsafe { IsWindowVisible(self.hwnd) } != 0);
+        match next {
+            Some(s) => {
+                let ms = (now + s) * 1000 - chrono::Utc::now().timestamp_millis() + 30;
+                unsafe { SetTimer(self.hwnd, COUNT, ms.max(30) as u32, None) };
+            }
+            None => unsafe {
+                KillTimer(self.hwnd, COUNT);
+            },
         }
     }
 

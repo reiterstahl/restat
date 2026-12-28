@@ -4,7 +4,7 @@ use crate::canvas::{Align::*, Canvas, Fonts, Ink, Rgba, Weight::*};
 use crate::history::Log;
 use crate::lang::Lang;
 use crate::profiles::View;
-use crate::quota::{self, clock, day, day_number, day_of_month, duration, rough, tiny, Now, Pace, Problem, Provider};
+use crate::quota::{self, clock, day, day_number, day_of_month, duration, rough, tiny, wait, Now, Pace, Problem, Provider};
 use crate::say;
 use crate::themes::{Skin, Theme, THEMES};
 
@@ -261,7 +261,10 @@ impl Ui<'_, '_> {
             let at = if self.app.settings.show_used { 1.0 - l / span } else { l / span };
             self.c.gauge_tick(cx, cy, 30.5 * k, 39.5 * k, at as f32, 2.0 * k, t.text);
         }
-        let text = self.num(n.free);
+        // Por volver: en lugar del cero, cuánto falta para que se pueda usar.
+        let count = r.shown().and_then(|q| q.back_in(self.at.now)).and_then(|m| quota::countdown(m, self.l));
+        let in_gap = count.as_ref().map(|c| c.1).or(in_gap);
+        let text = count.as_ref().map_or_else(|| self.num(n.free), |c| c.0.clone());
         let (size, tone) = (if text.len() > 2 { 21.0 } else { 23.0 }, self.tone(n));
         self.c.text(cx, cy + 8.0 * k, &text, size * k, Bold, tone, Center);
         let below = match (in_gap, n.left) {
@@ -269,8 +272,25 @@ impl Ui<'_, '_> {
             (None, Some(l)) => duration(l),
             (None, None) => self.l.t("libre", "full").into(),
         };
-        let c = if n.free <= 0.0 && in_gap.is_none() { t.out } else { t.muted };
+        let c = if n.free <= 0.0 && (in_gap.is_none() || count.is_some()) { t.out } else { t.muted };
         self.c.text(cx, y + 79.0 * k, &below, if in_gap.is_some() { 11.0 } else { 11.5 }, Medium, c, Center);
+    }
+
+    /// Cuántos resets guardados tiene, con la fecha al pasar el mouse. En amarillo, si alguno está por vencer.
+    fn resets(&mut self, i: usize, r: &Row, cx: f32, cy: f32) {
+        let Some(q) = r.shown() else { return };
+        let (Some((n, _)), Some(tip)) = (q.resets, q.resets_text(self.l)) else { return };
+        let t = self.t;
+        let (ink, back) = if q.reset_expires_soon(self.at.now) { (t.bg, t.low) } else { (t.accent, t.raised) };
+        self.hit(cx - 9.0, cy - 9.0, 18.0, 18.0, Action::Open(i), tip);
+        self.c.rect(cx - 6.5, cy - 6.5, 13.0, 13.0, 6.5, back);
+        let n = if n > 9 { "9+".into() } else { n.to_string() };
+        self.c.text(cx, cy + 3.5, &n, if n.len() > 1 { 8.0 } else { 10.0 }, Bold, ink, Center);
+    }
+
+    /// El mouse está en la zona recién registrada o en el numerito que va encima.
+    fn over_with_resets(&self, over: bool, r: &Row) -> bool {
+        over || self.app.hover == Some(self.hits.len()) && r.shown().is_some_and(|q| q.resets.is_some())
     }
 
     fn tip(&self, r: &Row) -> String {
@@ -305,7 +325,7 @@ impl Ui<'_, '_> {
         let best = self.app.best(self.at.now).map(|b| b.0);
         let (lead, name) = match (best, self.app.next_back(self.at.now)) {
             (Some(i), _) => (l.t("Usá ", "Use "), self.app.rows[i].account.name.clone()),
-            (None, Some((_, m))) => (l.t("Volvés en ", "Back in "), duration(m)),
+            (None, Some((_, m))) => (l.t("Volvés en ", "Back in "), wait(m)),
             _ => ("", "restat".into()),
         };
         // Con una cuenta para recomendar, el texto es un botón que abre su terminal.
@@ -353,7 +373,7 @@ impl Ui<'_, '_> {
         self.c.hline(0.0, y, WIDTH, t.line);
         let l = self.l;
         let right = if let Some((i, m)) = self.app.next_back(now) {
-            say!(l, "{} vuelve en {}", "{} is back in {}", self.app.rows[i].account.name, duration(m))
+            say!(l, "{} vuelve en {}", "{} is back in {}", self.app.rows[i].account.name, wait(m))
         } else {
             let bad = self.app.visible().filter(|(_, r)| r.needs_login()).count();
             match bad {
@@ -450,11 +470,13 @@ impl Ui<'_, '_> {
             let (x, y) = (6.0 + cw * (k % cols) as f32, HEAD + 8.0 + rh * (k / cols) as f32);
             let tip = self.tip(r);
             let over = self.hit(x + 1.0, y - 3.0, cw - 2.0, rh - 3.0, Action::Open(i), tip);
+            let over = self.over_with_resets(over, r);
             if over {
                 self.c.rect(x + 1.0, y - 3.0, cw - 2.0, rh - 3.0, 9.0, t.hover);
             }
             let cx = x + cw / 2.0;
             self.dial(r, cx - size / 2.0, y, size, r.needs_login().then_some(""));
+            self.resets(i, r, cx + size / 2.0 - 4.5, y + 5.0);
             let name = self.c.fit(&r.account.name, 12.5, Semi, cw - 18.0);
             let w = self.c.width(&name, 12.5, Semi) + 12.0;
             self.mark(r.account.provider, cx - w / 2.0, y + size + 11.0, 7.0);
@@ -473,10 +495,12 @@ impl Ui<'_, '_> {
         HEAD + 5.0 + rh * n.div_ceil(cols) as f32
     }
 
-    fn row_name(&mut self, r: &Row, base: f32, max: f32) {
+    fn row_name(&mut self, i: usize, r: &Row, base: f32, max: f32) {
         self.mark(r.account.provider, 10.0, base - 4.5, 7.0);
-        let name = self.c.fit(&r.account.name, 13.0, Semi, max);
-        self.c.text(23.0, base, &name, 13.0, Semi, self.t.text, Left);
+        let room = if r.shown().is_some_and(|q| q.resets.is_some()) { 18.0 } else { 0.0 };
+        let name = self.c.fit(&r.account.name, 13.0, Semi, max - room);
+        let end = self.c.text(23.0, base, &name, 13.0, Semi, self.t.text, Left);
+        self.resets(i, r, end + 11.5, base - 4.5);
     }
 
     /// Lo que va en el lugar de los números cuando no hay lectura.
@@ -506,10 +530,11 @@ impl Ui<'_, '_> {
         let all: Vec<_> = self.app.visible().collect();
         for (i, r) in all {
             let tip = self.tip(r);
-            if self.hit(4.0, y, WIDTH - 8.0, 33.0, Action::Open(i), tip) {
+            let over = self.hit(4.0, y, WIDTH - 8.0, 33.0, Action::Open(i), tip);
+            if self.over_with_resets(over, r) {
                 self.c.rect(4.0, y, WIDTH - 8.0, 33.0, 8.0, t.hover);
             }
-            self.row_name(r, y + 21.0, 78.0);
+            self.row_name(i, r, y + 21.0, 78.0);
             match r.shown() {
                 None => self.row_problem(i, r, x1, y + 17.0),
                 Some(q) => {
@@ -535,7 +560,7 @@ impl Ui<'_, '_> {
         let e = self.c.text(x, y + 15.0, &num, 13.5, Bold, tone, Left);
         self.c.text(e + self.l.t(2.5, 1.0), y + 15.0, "%", 11.0, Medium, tone, Left);
         let c = if n.free <= 0.0 { t.out } else { t.muted };
-        self.c.text(x + w, y + 15.0, &n.left.map_or(self.l.t("libre", "full").into(), duration), 11.0, Regular, c, Right);
+        self.c.text(x + w, y + 15.0, &n.left.map_or(self.l.t("libre", "full").into(), if n.free <= 0.0 { wait } else { duration }), 11.0, Regular, c, Right);
         self.c.rect(x, y + 21.0, w, 5.0, 2.5, t.track);
         let f = (self.pct(level).clamp(0.0, 100.0) / 100.0) as f32 * w;
         if f > 0.5 {
@@ -589,29 +614,30 @@ impl Ui<'_, '_> {
         let all: Vec<_> = self.app.visible().collect();
         for (i, r) in all {
             let tip = self.tip(r);
-            if self.hit(4.0, y, WIDTH - 8.0, 33.0, Action::Open(i), tip) {
+            let over = self.hit(4.0, y, WIDTH - 8.0, 33.0, Action::Open(i), tip);
+            if self.over_with_resets(over, r) {
                 self.c.rect(4.0, y, WIDTH - 8.0, 33.0, 8.0, t.hover);
             }
             let win = r.shown().map(|q| if week { &q.week } else { &q.session });
             match win {
                 None => {
-                    self.row_name(r, y + 21.0, 78.0);
+                    self.row_name(i, r, y + 21.0, 78.0);
                     self.row_problem(i, r, 106.0, y + 17.0);
                 }
                 Some(None) => {
-                    self.row_name(r, y + 21.0, 90.0);
+                    self.row_name(i, r, y + 21.0, 90.0);
                     self.c.text(x0, y + 21.0, l.t("Sin límite en este plazo", "No limit for this range"), 11.5, Regular, t.muted, Left);
                 }
                 Some(Some(q)) => {
                     let n = q.at(now);
-                    self.row_name(r, y + 14.0, 90.0);
+                    self.row_name(i, r, y + 14.0, 90.0);
                     // Con la semana agotada, la sesión no sirve aunque tenga margen.
                     let blocked = r.shown().and_then(|q| q.week.as_ref()).map(|w| w.at(now)).filter(|w| !week && w.free <= 0.0);
                     let n = blocked.unwrap_or(n);
                     let (note, c) = match (n.pace, n.left) {
                         (Pace::Out, Some(m)) => {
                             let s = clock(now + (m * 60.0) as i64, now, l);
-                            let s = if s.contains(',') { say!(l, "vuelve en {}", "back in {}", duration(m)) } else { say!(l, "vuelve {s}", "back at {s}") };
+                            let s = if s.contains(',') { say!(l, "vuelve en {}", "back in {}", wait(m)) } else { say!(l, "vuelve {s}", "back at {s}") };
                             (s, t.out)
                         }
                         (Pace::Out, None) => (l.t("agotada", "used up").into(), t.out),
@@ -682,7 +708,15 @@ impl Ui<'_, '_> {
             let x = self.c.text(120.0, y + 14.0, if is_session { l.t("Sesión", "Session") } else { l.t("Semana", "Week") }, 13.0, Regular, t.muted, Left);
             let tone = self.tone(n);
             self.c.text(x + 4.0, y + 14.0, &l.pct(self.num(n.free)), 13.0, Bold, tone, Left);
-            self.c.text(WIDTH - 12.0, y + 14.0, &n.left.map_or(l.t("libre", "full").into(), duration), 13.0, Medium, t.text, Right);
+            self.c.text(
+                WIDTH - 12.0,
+                y + 14.0,
+                &n.left.map_or(l.t("libre", "full").into(), if n.free <= 0.0 { wait } else { duration }),
+                13.0,
+                Medium,
+                t.text,
+                Right,
+            );
             let waits = is_session && q.week.as_ref().is_some_and(|w| w.at(now).free <= 0.0);
             let (s, c) = match n.pace {
                 _ if waits && n.free > 0.0 => (l.t("Espera a la semana", "Waiting for the week").to_string(), t.out),
@@ -698,14 +732,7 @@ impl Ui<'_, '_> {
             y += 42.0;
         }
         let mut facts: Vec<String> = vec![];
-        if let Some((n, next)) = q.resets {
-            let s = if n == 1 { l.t("1 reset guardado", "1 saved reset").into() } else { say!(l, "{n} resets guardados", "{n} saved resets") };
-            facts.push(match next {
-                Some(e) if n == 1 => say!(l, "{s}, vence el {}", "{s}, expires {}", day(e, l)),
-                Some(e) => say!(l, "{s}, uno vence el {}", "{s}, one expires {}", day(e, l)),
-                None => s,
-            });
-        }
+        facts.extend(q.resets_text(l));
         facts.extend(q.extra_use.as_ref().map(|x| x.text(l)));
         if !q.models.is_empty() {
             let m: Vec<_> = q.models.iter().map(|(n, u)| format!("{n} {}", l.pct(self.num(100.0 - u)))).collect();

@@ -6,7 +6,7 @@
 
 ![Windows 10 y 11](https://img.shields.io/badge/Windows-10_y_11-6BEBCB?labelColor=0F1F2A)
 ![Rust](https://img.shields.io/badge/Rust-2021-F5AE8C?labelColor=0F1F2A&logo=rust&logoColor=white)
-![Versión 0.3.0](https://img.shields.io/badge/versión-0.3.0-9CBCFF?labelColor=0F1F2A)
+![Versión 0.3.1](https://img.shields.io/badge/versión-0.3.1-9CBCFF?labelColor=0F1F2A)
 ![Un solo .exe de 1,5 MB](https://img.shields.io/badge/un_solo_.exe-1,5_MB-DAFF9C?labelColor=0F1F2A)
 [![Licencia MIT](https://img.shields.io/badge/licencia-MIT-6BEBCB?labelColor=0F1F2A)](LICENSE)
 
@@ -23,6 +23,10 @@ restat muestra cuánta cuota te queda en Codex y en Claude Code, con todas tus c
 ## Cómo se lee
 
 <img src="docs/es/lectura.png" alt="Un dial con sus partes: el arco de afuera y el número son la sesión de 5 horas; el arco de adentro, la semana; la rayita, el ritmo para llegar a la renovación." />
+
+Cuando una cuenta se agota y falta menos de una hora para que vuelva, el número pasa a ser una cuenta regresiva: minuto a minuto, y segundo a segundo en el último.
+
+El numerito junto al dial es cuántos resets guardados tiene esa cuenta. Se pone amarillo cuando alguno vence en 3 días o menos.
 
 ## Vistas
 
@@ -75,6 +79,7 @@ Hace falta el CLI oficial de cada servicio que uses: [Codex](https://learn.chatg
 | Abrir una terminal con otra cuenta, o ver su historial | Clic en la cuenta |
 | Agregar una cuenta | **+** |
 | Ver el correo de una cuenta | Pasá el mouse por encima |
+| Ver cuándo vence un reset guardado | Pasá el mouse sobre el numerito |
 | Renombrar, ocultar o volver a entrar en una cuenta | Clic en la cuenta |
 | Actualizar ahora | Clic en el logo, o F5 |
 | Cerrar la ventana | **✕**: se esconde y restat sigue junto al reloj |
@@ -158,7 +163,7 @@ dev/cargo.sh build --release --target x86_64-pc-windows-gnu --bins --examples
 # Cada pantalla como imagen
 dev/cargo.sh run --release --example capturas -- capturas/es 2 es
 
-# Usar la ventana en Wine: vistas, ingresos, ventana, arranque, vacio, avisos, icono o novedades
+# Usar la ventana en Wine: vistas, ingresos, ventana, arranque, vacio, avisos, icono, novedades, regresiva o regreso
 dev/prueba-wine.sh ventana target/recorridos/ventana
 ```
 

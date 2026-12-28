@@ -63,14 +63,21 @@ fn run_codex(dir: &Path) {
             }
             "account/rateLimits/read" => {
                 // El archivo `volvio` simula que la cuota se renovó.
-                let work = dir.to_string_lossy().ends_with("trabajo") && !dir.join("volvio").is_file();
+                let name_is_work = dir.to_string_lossy().ends_with("trabajo");
+                let work = name_is_work && !dir.join("volvio").is_file();
                 // Y `apurada`, que a este ritmo se corta antes de renovarse.
                 let hurry = dir.join("apurada").is_file();
+                // `regreso` trae la hora Unix en que vuelve Trabajo, para ver la cuenta regresiva.
+                let back = std::fs::read_to_string(dir.join("regreso")).ok().and_then(|t| t.trim().parse::<i64>().ok());
+                let work = work && back.is_none_or(|b| b > now());
+                let session = back.filter(|b| *b > now()).unwrap_or(now() + if hurry { 10_800 } else { 3900 });
+                // Los de Trabajo están por vencer; de los otros no se sabe la fecha.
+                let credits = if name_is_work { json!([{"status":"available","expiresAt":now()+2*86_400}]) } else { Value::Null };
                 let (s, w) = if work { (100, 69) } else { (if hurry { 85 } else { 38 }, 52) };
                 say(json!({"id":id,"result":{"rateLimits":{"planType":"plus",
-                    "primary":{"usedPercent":s,"windowDurationMins":300,"resetsAt":now()+if hurry { 10_800 } else { 3900 }},
+                    "primary":{"usedPercent":s,"windowDurationMins":300,"resetsAt":session},
                     "secondary":{"usedPercent":w,"windowDurationMins":10080,"resetsAt":now()+241200}},
-                    "rateLimitResetCredits":{"availableCount":2,"credits":null}}}));
+                    "rateLimitResetCredits":{"availableCount":2,"credits":credits}}}));
             }
             "account/login/start" => {
                 say(

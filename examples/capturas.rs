@@ -53,6 +53,7 @@ fn main() {
                 r.resets = Some((2, Some(c.now + 7 * 86_400)));
             }
             if i == 1 {
+                r.resets = Some((1, Some(c.now + 2 * 86_400)));
                 r.extra_use = Some(Extra::Spent { currency: "USD".into(), used: 4.2, limit: Some(20.0) });
                 r.models = vec![("Opus".into(), 64.0)];
             }
@@ -114,6 +115,23 @@ fn main() {
         blank(3, Problem::MissingCli);
         blank(4, Problem::OldCli);
         save(&format!("problemas-{v:?}").to_lowercase(), &a);
+    }
+    // La espera en la última hora y en el último minuto; en Cliente manda la semana.
+    for (name, v) in [("diales", View::Dials), ("cinta", View::Strip), ("lista", View::List), ("horizonte", View::Horizon)] {
+        for (when, secs) in [("min", 41 * 60), ("seg", 45)] {
+            let mut a = view(if v == View::Dials && when == "seg" { 4 } else { 5 }, v);
+            for (i, week, secs) in [(3, false, secs), (1, true, 58 * 60)] {
+                let q = a.rows[i].reading.as_mut().unwrap();
+                let w = if week { &mut q.week } else { &mut q.session };
+                *w = w.take().map(|w| Window { used: 100.0, resets_at: Some(c.now + secs), ..w });
+            }
+            a.settle(c);
+            save(&format!("espera-{name}-{when}"), &a);
+            if v == View::Dials {
+                a.screen = Screen::Detail(3);
+                save(&format!("espera-detalle-{when}"), &a);
+            }
+        }
     }
     save("vacia", &app(0));
     let mut a = app(2);

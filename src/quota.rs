@@ -7,6 +7,10 @@ use serde_json::Value;
 
 pub const SESSION_MIN: i64 = 300;
 pub const WEEK_MIN: i64 = 10_080;
+/// Con la cuota agotada, desde cuándo el dial muestra cuánto falta en vez del cero.
+pub const COUNTDOWN_MIN: f64 = 60.0;
+/// Desde cuándo un reset guardado se muestra como «por vencer», en segundos.
+const RESET_SOON: i64 = 3 * 86_400; // TODO(calibrar)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -161,8 +165,31 @@ impl Reading {
         worst
     }
 
+    /// «2 resets guardados, uno vence el 3 ene».
+    pub fn resets_text(&self, l: Lang) -> Option<String> {
+        let (n, next) = self.resets?;
+        let s = if n == 1 { l.t("1 reset guardado", "1 saved reset").into() } else { say!(l, "{n} resets guardados", "{n} saved resets") };
+        Some(match next {
+            Some(e) if n == 1 => say!(l, "{s}, vence el {}", "{s}, expires {}", day(e, l)),
+            Some(e) => say!(l, "{s}, uno vence el {}", "{s}, one expires {}", day(e, l)),
+            None => s,
+        })
+    }
+
+    pub fn reset_expires_soon(&self, now: i64) -> bool {
+        self.resets.and_then(|r| r.1).is_some_and(|e| e - now <= RESET_SOON)
+    }
+
     pub fn is_out(&self, now: i64) -> bool {
         self.usable(now) <= 0.0
+    }
+
+    /// Segundos hasta que cambie lo que se lee en la espera de una ventana agotada:
+    /// de a minutos y, en el último, de a uno.
+    pub fn next_change(&self, now: i64) -> Option<i64> {
+        let out = [&self.session, &self.week].into_iter().flatten().filter(|w| w.at(now).free <= 0.0);
+        let left = out.filter_map(|w| w.resets_at).map(|r| r - now).filter(|s| *s > 0);
+        left.map(|s| if s <= 60 { 1 } else { (s - 1) % 60 + 1 }).min()
     }
 
     /// Próxima renovación de cualquiera de sus ventanas, en segundos Unix.
@@ -310,6 +337,28 @@ pub fn duration(minutes: f64) -> String {
     }
 }
 
+/// Segundos que faltan, si ya es el último minuto.
+fn last_seconds(minutes: f64) -> Option<i64> {
+    let s = (minutes * 60.0).round() as i64;
+    (1..=60).contains(&s).then_some(s)
+}
+
+/// Lo que falta para que vuelva una cuota agotada: «41 min» y, en el último minuto, «45 s».
+pub fn wait(minutes: f64) -> String {
+    last_seconds(minutes).map_or_else(|| duration(minutes), |s| format!("{s} s"))
+}
+
+/// Cuenta regresiva del dial, número y unidad por separado; solo en la última hora.
+pub fn countdown(minutes: f64, l: Lang) -> Option<(String, &'static str)> {
+    if minutes > COUNTDOWN_MIN {
+        return None;
+    }
+    Some(match last_seconds(minutes) {
+        Some(s) => (s.to_string(), l.t("seg", "sec")),
+        None => (format!("{:.0}", minutes.ceil()), "min"),
+    })
+}
+
 /// Una proyección es una estimación: se redondea a 10 minutos o a la hora.
 pub fn rough(minutes: f64) -> String {
     let step = if minutes > 1440.0 {
@@ -322,8 +371,11 @@ pub fn rough(minutes: f64) -> String {
     duration(((minutes / step).round() * step).max(1.0))
 }
 
-/// Cuenta regresiva mínima para la cinta: «1:05», «41m», «2d».
+/// Cuenta regresiva mínima para la cinta: «1:05», «41m», «45s», «2d».
 pub fn tiny(minutes: f64) -> String {
+    if let Some(s) = last_seconds(minutes) {
+        return format!("{s}s");
+    }
     let m = minutes.max(0.0).ceil() as i64;
     match m {
         0..=59 => format!("{m}m"),
@@ -500,12 +552,51 @@ mod tests {
     }
 
     #[test]
+    fn saved_resets_say_when_the_next_one_expires() {
+        let r = |n, e: Option<i64>| Reading { resets: Some((n, e.map(|d| T + d * 86_400))), ..Default::default() };
+        let text = |q: &Reading, l| q.resets_text(l).unwrap();
+        assert!(text(&r(2, Some(5)), Lang::Es).starts_with("2 resets guardados, uno vence el "));
+        assert!(text(&r(1, Some(5)), Lang::En).starts_with("1 saved reset, expires "));
+        assert_eq!(text(&r(2, None), Lang::Es), "2 resets guardados");
+        assert_eq!([Some(4), Some(3), Some(1), None].map(|d| r(2, d).reset_expires_soon(T)), [false, true, true, false]);
+        assert_eq!(Reading::default().resets_text(Lang::Es), None);
+    }
+
+    #[test]
     fn durations() {
         assert_eq!(duration(41.0), "41 min");
         assert_eq!(duration(125.0), "2 h 05");
         assert_eq!(duration(4020.0), "2 d 19 h");
         let t = [65.0, 41.0, 4020.0, 900.0].map(tiny);
         assert_eq!(t, ["1:05", "41m", "2d", "15h"]);
+    }
+
+    #[test]
+    fn the_last_hour_counts_minutes_and_the_last_minute_seconds() {
+        let at = |s: i64| countdown(s as f64 / 60.0, Lang::Es).map(|(n, u)| format!("{n} {u}"));
+        let seen = [3601, 3600, 3541, 3540, 121, 120, 61, 60, 59, 1].map(at);
+        let want = ["", "60 min", "60 min", "59 min", "3 min", "2 min", "2 min", "60 seg", "59 seg", "1 seg"];
+        assert_eq!(seen.map(|s| s.unwrap_or_default()), want);
+        assert_eq!([45.0 / 60.0, 1.5, 65.0].map(wait), ["45 s", "2 min", "1 h 05"]);
+        assert_eq!([45.0 / 60.0, 1.5].map(tiny), ["45s", "2m"]);
+    }
+
+    /// Repintando solo cuando avisa `next_change` no se saltea ningún número.
+    #[test]
+    fn next_change_never_skips_a_number() {
+        let w = |used, secs| Some(Window { used, resets_at: Some(T + secs), span_min: 300 });
+        let r = Reading { session: w(100.0, 3637), week: w(40.0, 9), ..Default::default() };
+        let (mut now, mut seen) = (T, vec![]);
+        while let Some(s) = r.next_change(now) {
+            let text = |t: i64| wait(r.back_in(t).unwrap());
+            assert!((now..now + s).all(|t| text(t) == text(now)), "cambió antes de lo avisado");
+            seen.push(text(now));
+            now += s;
+        }
+        assert_eq!(now, T + 3637);
+        assert!(!r.is_out(now));
+        assert_eq!((seen.len(), seen[0].as_str(), seen[1].as_str()), (120, "1 h 01", "1 h"));
+        assert!(seen.windows(2).all(|p| p[0] != p[1]));
     }
 
     #[test]

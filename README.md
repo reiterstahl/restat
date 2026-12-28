@@ -6,7 +6,7 @@
 
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10_and_11-6BEBCB?labelColor=0F1F2A)
 ![Rust](https://img.shields.io/badge/Rust-2021-F5AE8C?labelColor=0F1F2A&logo=rust&logoColor=white)
-![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-9CBCFF?labelColor=0F1F2A)
+![Version 0.3.1](https://img.shields.io/badge/version-0.3.1-9CBCFF?labelColor=0F1F2A)
 ![A single 1.5 MB .exe](https://img.shields.io/badge/single_.exe-1.5_MB-DAFF9C?labelColor=0F1F2A)
 [![MIT license](https://img.shields.io/badge/license-MIT-6BEBCB?labelColor=0F1F2A)](LICENSE)
 
@@ -23,6 +23,10 @@ restat shows how much quota you have left in Codex and Claude Code, with all you
 ## How to read it
 
 <img src="docs/en/lectura.png" alt="A dial and its parts: the outer arc and the number are the 5-hour session; the inner arc is the week; the tick is the pace you need to make it to the renewal." />
+
+When an account is used up and has less than an hour to go, the number becomes a countdown: minute by minute, and second by second in the last one.
+
+The small number next to a dial is how many saved resets that account has. It turns yellow when one of them expires within 3 days.
 
 ## Views
 
@@ -76,6 +80,7 @@ You need the official CLI of each service you use: [Codex](https://learn.chatgpt
 | Rename, hide or sign in again to an account | Click the account |
 | Add an account | **+** |
 | See an account's email | Hover over it |
+| See when a saved reset expires | Hover over its small number |
 | Refresh now | Click the logo, or press F5 |
 | Close the window | **✕**: it hides, and restat stays next to the clock |
 | Bring it back | Click the icon next to the clock |
@@ -160,7 +165,7 @@ dev/cargo.sh build --release --target x86_64-pc-windows-gnu --bins --examples
 # Every screen as an image
 dev/cargo.sh run --release --example capturas -- capturas/en 2 en
 
-# Use the window in Wine: vistas, ingresos, ventana, arranque, vacio, avisos, icono or novedades
+# Use the window in Wine: vistas, ingresos, ventana, arranque, vacio, avisos, icono, novedades, regresiva or regreso
 dev/prueba-wine.sh ventana target/recorridos/ventana
 ```
 
